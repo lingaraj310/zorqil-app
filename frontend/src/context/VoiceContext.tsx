@@ -126,6 +126,13 @@ export const VoiceProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
 
+      if (ev.type === "RFID_TAG_DELETED") {
+        const uid = String(payload.compact_uid || payload.rfid_uid || "");
+        const deletedAt = payload.deleted_at ? String(payload.deleted_at) : null;
+        voiceAssistant.speakEvent("TAG_DELETED", { eventId: deletedAt, uid });
+        return;
+      }
+
       if (ev.type === "RFID_HARDWARE_STATUS") {
         const nextWifi = payload.wifi_status ? String(payload.wifi_status) : null;
         const nextMode = payload.current_mode ? String(payload.current_mode) : null;

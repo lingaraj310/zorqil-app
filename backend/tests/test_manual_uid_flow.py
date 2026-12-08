@@ -147,8 +147,8 @@ def test_manual_uid_capture_store_and_scan_4_7_10_bytes(client: TestClient):
     client.post("/api/v1/encoding/manual/session", json={"active": False})
 
 
-def test_hardware_delete_tag_details_flow(client: TestClient):
-    """Verify delete_lookup, /api/rfid/delete-tag unlink, and re-registration availability."""
+def test_hardware_delete_tag_details_flow(client: TestClient, manager_headers: dict[str, str]):
+    """Verify delete_lookup, /api/rfid/delete-tag unlink, catalog cleanup, and re-registration."""
     raw_uid = "04 99 88 77 66 55 44"
     store_res = client.post(
         "/api/v1/encoding/manual/store",
@@ -163,6 +163,11 @@ def test_hardware_delete_tag_details_flow(client: TestClient):
         },
     )
     assert store_res.status_code == 200, store_res.text
+    stored_sku = store_res.json()["sku"]
+
+    cat_before = client.get("/api/v1/inventory/catalog", headers=manager_headers)
+    assert cat_before.status_code == 200
+    assert any(p["sku"] == stored_sku for p in cat_before.json())
 
     # Lookup in delete mode returns MATCHED without creating an inventory scan entry
     lookup_res = client.post(
@@ -177,13 +182,18 @@ def test_hardware_delete_tag_details_flow(client: TestClient):
     assert lookup_res.json()["scan_status"] == "MATCHED"
     assert lookup_res.json()["product_name"] == "Delete Test Floral Dress"
 
-    # Delete tag details
+    # Delete tag details -> unlinks tag and deletes orphaned manual product from catalog
     del_res = client.post(
         "/api/rfid/delete-tag",
         json={"device_id": "ESP32_TEAM6_001", "rfid_uid": raw_uid},
     )
     assert del_res.status_code == 200, del_res.text
     assert del_res.json()["status"] == "deleted"
+    assert del_res.json()["product_deleted"] is True
+
+    cat_after = client.get("/api/v1/inventory/catalog", headers=manager_headers)
+    assert cat_after.status_code == 200
+    assert all(p["sku"] != stored_sku for p in cat_after.json())
 
     # Deleting again returns not_found
     del_again = client.post(
@@ -200,3 +210,54 @@ def test_hardware_delete_tag_details_flow(client: TestClient):
     )
     assert scan_after.status_code == 200
     assert scan_after.json()["scan_status"] == "UNKNOWN_TAG"
+
+
+def test_hardware_delete_tag_preserves_shared_sku(client: TestClient, manager_headers: dict[str, str]):
+    """Deleting one tag of a shared SKU must unlink only that tag and keep the SKU + sibling items."""
+    shared_sku = "SHARED-DEL-TEST-001"
+    imp_resp = client.post(
+        "/api/v1/encoding/import-dataset",
+        headers=manager_headers,
+        json={
+            "epc_scheme": "SGTIN-96",
+            "rows": [
+                {
+                    "supplier_name": "ZORQIL Studio",
+                    "po_number": "PO-SHARED-1",
+                    "brand": "ZORQIL",
+                    "product_name": "Shared Linen Tunic",
+                    "category": "Shirt",
+                    "sku": shared_sku,
+                    "barcode": "8907770000123",
+                    "size": "M",
+                    "colour": "Ivory",
+                    "mrp": 1499,
+                    "purchase_price": 750,
+                    "quantity": 2,
+                }
+            ],
+        },
+    )
+    assert imp_resp.status_code == 200, imp_resp.text
+
+    items_resp = client.get(f"/api/v1/encoding/items?sku={shared_sku}&page=1&page_size=10", headers=manager_headers)
+    assert items_resp.status_code == 200
+    epcs = [it["epc"] for it in items_resp.json()["items"]]
+    assert len(epcs) == 2
+
+    del_res = client.post(
+        "/api/rfid/delete-tag",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": epcs[0]},
+    )
+    assert del_res.status_code == 200, del_res.text
+    assert del_res.json()["status"] == "deleted"
+    assert del_res.json()["product_deleted"] is False
+
+    # Shared SKU still remains in catalog and second EPC remains intact
+    cat_after = client.get("/api/v1/inventory/catalog", headers=manager_headers)
+    assert cat_after.status_code == 200
+    assert any(p["sku"] == shared_sku for p in cat_after.json())
+    items_after = client.get(f"/api/v1/encoding/items?sku={shared_sku}&page=1&page_size=10", headers=manager_headers)
+    assert items_after.status_code == 200
+    assert items_after.json()["total"] == 1
+    assert items_after.json()["items"][0]["epc"] == epcs[1]

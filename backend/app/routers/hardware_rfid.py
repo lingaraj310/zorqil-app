@@ -6,13 +6,23 @@ from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
 from ..core.ws_manager import ws_manager
-from ..models.audit import InventoryMovement
+from ..models.audit import InventoryMovement, StockAlert
 from ..models.encoding import EncodingLog, Item
+from ..models.inventory_ledger import OpeningStockLine, SkuStockBalance, StockAdjustment
+from ..models.orders import InStoreReturn, OnlineOrder
+from ..models.pos import PosTransactionItem
+from ..models.pos_allocations import (
+    PosBarcodeAllocation,
+    PosExplicitRfidAllocation,
+    PosRfidReconciliation,
+    ReconciliationCandidate,
+)
 from ..models.product import Product
 from ..models.rfid import Device, RfidObservation, RfidTag, ScanSession
 from ..models.zone import StoreZone
@@ -985,6 +995,41 @@ async def rfid_encode_direct(payload: HardwareEncodeIn, db: Session = Depends(ge
     return result
 
 
+def _delete_orphaned_product_if_unused(db: Session, sku: str) -> bool:
+    """Delete a Product row only when no tags, items, or historical ledger/POS rows reference it."""
+    prod = db.get(Product, sku)
+    if not prod:
+        return False
+
+    dependent_models = (
+        RfidTag,
+        Item,
+        StockAdjustment,
+        OpeningStockLine,
+        InStoreReturn,
+        OnlineOrder,
+        PosTransactionItem,
+        PosExplicitRfidAllocation,
+        PosBarcodeAllocation,
+        ReconciliationCandidate,
+        PosRfidReconciliation,
+    )
+    for model in dependent_models:
+        count = db.scalar(select(func.count()).select_from(model).where(model.sku == sku)) or 0
+        if count > 0:
+            return False
+
+    try:
+        with db.begin_nested():
+            db.execute(delete(StockAlert).where(StockAlert.sku == sku))
+            db.execute(delete(SkuStockBalance).where(SkuStockBalance.sku == sku))
+            db.delete(prod)
+            db.flush()
+        return True
+    except IntegrityError:
+        return False
+
+
 @router.post("/delete-tag")
 async def rfid_delete_tag_details(payload: HardwareDeleteTagIn, db: Session = Depends(get_db)):
     """Unlink/delete registered dress & tag details for a factory UID (UID-only delete mode)."""
@@ -1010,6 +1055,7 @@ async def rfid_delete_tag_details(payload: HardwareDeleteTagIn, db: Session = De
             "device_id": payload.device_id,
             "rfid_uid": spaced_uid,
             "compact_uid": compact_uid,
+            "product_deleted": False,
             "message": f"Tag UID '{spaced_uid}' is not registered.",
         }
 
@@ -1025,6 +1071,7 @@ async def rfid_delete_tag_details(payload: HardwareDeleteTagIn, db: Session = De
     db.flush()
     for it in items:
         db.delete(it)
+    db.flush()
 
     db.add(
         InventoryMovement(
@@ -1040,6 +1087,8 @@ async def rfid_delete_tag_details(payload: HardwareDeleteTagIn, db: Session = De
             is_simulated=False,
         )
     )
+
+    product_deleted = _delete_orphaned_product_if_unused(db, ref_sku) if ref_sku else False
 
     evaluate_stock_alerts(db)
     db.commit()
@@ -1059,6 +1108,7 @@ async def rfid_delete_tag_details(payload: HardwareDeleteTagIn, db: Session = De
         "compact_uid": compact_uid,
         "sku": ref_sku,
         "product_name": deleted_name,
+        "product_deleted": product_deleted,
         "deleted_at": now.isoformat(),
         "message": f"Deleted tag details for '{deleted_name}' (UID: {spaced_uid}).",
     }

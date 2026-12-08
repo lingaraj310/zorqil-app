@@ -381,7 +381,12 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
         void finalizeHardwareResult(activeCommandId, "FAILED", p);
       }
     }
-    if (lastEvent.type === "ITEM_ENCODED" || lastEvent.type === "ITEMS_IMPORTED") {
+    if (
+      lastEvent.type === "ITEM_ENCODED" ||
+      lastEvent.type === "ITEMS_IMPORTED" ||
+      lastEvent.type === "RFID_TAG_DELETED" ||
+      lastEvent.type === "CATALOG_UPDATED"
+    ) {
       void loadSummaryData();
       void loadItemsList();
     }

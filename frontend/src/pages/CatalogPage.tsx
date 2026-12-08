@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { endpoints } from "../api/endpoints";
 import { StatusBadge } from "../components/common/StatusBadge";
+import { useLiveStream } from "../context/LiveStreamContext";
 import type { ProductItem, RfidTagItem } from "../types/inventra";
 import { formatInr } from "../utils/format";
 import { getApparelImage } from "../utils/apparel";
@@ -105,6 +106,8 @@ export const CatalogPage: React.FC = () => {
   });
   const [error, setError] = useState<string | null>(null);
 
+  const { subscribe } = useLiveStream();
+
   const load = useCallback(async () => {
     const list = await endpoints.catalog(category, search);
     setProducts(list);
@@ -113,6 +116,33 @@ export const CatalogPage: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    return subscribe((ev) => {
+      if (
+        ev.type === "RFID_TAG_DELETED" ||
+        ev.type === "CATALOG_UPDATED" ||
+        ev.type === "ITEM_ENCODED" ||
+        ev.type === "ITEMS_IMPORTED"
+      ) {
+        void load();
+        if (ev.type === "RFID_TAG_DELETED" && detailProduct) {
+          const deletedSku = ev.payload?.sku ? String(ev.payload.sku) : null;
+          if (deletedSku && deletedSku === detailProduct.sku) {
+            if (ev.payload?.product_deleted) {
+              setDetailProduct(null);
+              setSkuTags([]);
+            } else {
+              void endpoints
+                .rfidTags("", "", detailProduct.sku)
+                .then((all) => setSkuTags(all.filter((t) => t.sku === detailProduct.sku)))
+                .catch(() => {});
+            }
+          }
+        }
+      }
+    });
+  }, [subscribe, load, detailProduct]);
 
   // Handle ESC key to close any active modal
   useEffect(() => {

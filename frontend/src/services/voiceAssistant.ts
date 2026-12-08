@@ -10,6 +10,7 @@ export type VoiceEventKey =
   | "INVENTORY_MODE"
   | "PRODUCT_IDENTIFIED"
   | "UNKNOWN_TAG"
+  | "TAG_DELETED"
   | "WIFI_DISCONNECTED"
   | "WIFI_RESTORED"
   | "BACKEND_ERROR";
@@ -72,6 +73,7 @@ const EN_MESSAGES: Record<VoiceEventKey, string> = {
   INVENTORY_MODE: "Inventory scanning started. Please scan a tag.",
   PRODUCT_IDENTIFIED: "Product identified successfully.",
   UNKNOWN_TAG: "Warning. This RFID tag is not registered.",
+  TAG_DELETED: "Tag details deleted successfully.",
   WIFI_DISCONNECTED: "Wi-Fi connection lost. Please check the network.",
   WIFI_RESTORED: "Wi-Fi connection restored.",
   BACKEND_ERROR: "Server connection error. Please try again.",
@@ -86,6 +88,7 @@ const TA_MESSAGES: Record<VoiceEventKey, string> = {
   INVENTORY_MODE: "சரக்கு ஸ்கேனிங் தொடங்கியது. தயவுசெய்து டேக்கை ஸ்கேன் செய்யவும்.",
   PRODUCT_IDENTIFIED: "பொருள் வெற்றிகரமாக அடையாளம் காணப்பட்டது.",
   UNKNOWN_TAG: "எச்சரிக்கை. இந்த ஆர்எப்ஐடி டேக் பதிவு செய்யப்படவில்லை.",
+  TAG_DELETED: "டேக் விவரங்கள் வெற்றிகரமாக நீக்கப்பட்டன.",
   WIFI_DISCONNECTED: "வைஃபை இணைப்பு துண்டிக்கப்பட்டது. நெட்வொர்க்கை சரிபார்க்கவும்.",
   WIFI_RESTORED: "வைஃபை இணைப்பு மீண்டும் கிடைத்தது.",
   BACKEND_ERROR: "சர்வர் இணைப்புப் பிழை. மீண்டும் முயற்சிக்கவும்.",
