@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.config import settings
-from .core.database import Base, SessionLocal, engine
+from .core.database import Base, SessionLocal, engine, ensure_schema_compatibility
 from .core.exceptions import InventraError, register_exception_handlers
 from .core.logging_config import logger, trace_id_ctx
 from .core.security import decode_access_token
@@ -33,6 +33,9 @@ from .services.seed_service import seed_database
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    added_cols = ensure_schema_compatibility(engine)
+    if added_cols:
+        logger.info(f"Applied startup schema compatibility columns: {', '.join(added_cols)}")
     db = SessionLocal()
     try:
         seed_database(db)

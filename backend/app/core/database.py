@@ -1,8 +1,9 @@
 from collections.abc import Generator
+from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import make_url
+from sqlalchemy import Boolean, DateTime, Float, Integer, Numeric, create_engine, event, inspect, text
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -46,6 +47,65 @@ SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, clas
 
 class Base(DeclarativeBase):
     """SQLAlchemy Declarative Base for all INVENTRA models."""
+
+
+def _default_sql_for_column(col) -> str | None:
+    """Resolve a portable SQL DEFAULT literal for non-nullable legacy column additions."""
+    val = None
+    if col.server_default is not None and getattr(col.server_default, "arg", None) is not None:
+        raw_srv = col.server_default.arg
+        if isinstance(raw_srv, str):
+            val = raw_srv.strip("'\"")
+    if val is None and col.default is not None and getattr(col.default, "arg", None) is not None:
+        if not callable(col.default.arg):
+            val = col.default.arg
+
+    if isinstance(col.type, Boolean):
+        truthy = str(val).lower() in {"1", "true", "t", "yes"} if val is not None else False
+        return "TRUE" if truthy else "FALSE"
+    if isinstance(col.type, (Integer, Numeric, Float)):
+        if val is None:
+            return "0"
+        if isinstance(val, Decimal):
+            return str(val)
+        return str(val)
+    if isinstance(col.type, DateTime):
+        return "CURRENT_TIMESTAMP"
+
+    text_val = str(val) if val is not None else ""
+    escaped = text_val.replace("'", "''")
+    return f"'{escaped}'"
+
+
+def ensure_schema_compatibility(target_engine: Engine) -> list[str]:
+    """Add missing ORM columns onto existing PostgreSQL/SQLite tables without dropping data."""
+    inspector = inspect(target_engine)
+    existing_tables = set(inspector.get_table_names())
+    preparer = target_engine.dialect.identifier_preparer
+    added: list[str] = []
+
+    for table in Base.metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue
+        existing_cols = {c["name"] for c in inspector.get_columns(table.name)}
+        quoted_table = preparer.quote(table.name)
+
+        for col in table.columns:
+            if col.name in existing_cols:
+                continue
+            col_type = col.type.compile(dialect=target_engine.dialect)
+            quoted_col = preparer.quote(col.name)
+            if col.nullable:
+                ddl = f"ALTER TABLE {quoted_table} ADD COLUMN {quoted_col} {col_type}"
+            else:
+                default_sql = _default_sql_for_column(col)
+                ddl = f"ALTER TABLE {quoted_table} ADD COLUMN {quoted_col} {col_type} NOT NULL DEFAULT {default_sql}"
+
+            with target_engine.begin() as conn:
+                conn.execute(text(ddl))
+            added.append(f"{table.name}.{col.name}")
+
+    return added
 
 
 def get_db() -> Generator[Session, None, None]:
