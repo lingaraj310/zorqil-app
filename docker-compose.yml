@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: inventra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: inventra
+      POSTGRES_PASSWORD: inventra_pass
+      POSTGRES_DB: inventra_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - inventra_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventra -d inventra_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.backend
+    container_name: inventra-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://inventra:inventra_pass@postgres:5432/inventra_db
+      ENV_MODE: ${ENV_MODE:-prototype}
+      CORS_ORIGINS: http://localhost,http://localhost:80,http://localhost:5173
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./database:/app/database
+      - ./backend/logs:/app/backend/logs
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.frontend
+    container_name: inventra-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  inventra_pgdata:

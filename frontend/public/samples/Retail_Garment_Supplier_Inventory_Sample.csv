@@ -1,0 +1,20 @@
+Supplier_Name,PO_Number,Brand,Product_Name,Category,SKU,Barcode,Size,Colour,MRP,Purchase_Price,Quantity
+ABC Garments,PO-2026-001,INVENTRA Essential,Classic Oxford Shirt,Shirt,SHIRT-OXF-BLU-S,8901234001018,S,Sky Blue,999.0,450.0,8
+ABC Garments,PO-2026-001,INVENTRA Essential,Classic Oxford Shirt,Shirt,SHIRT-OXF-BLU-M,8901234000011,M,Sky Blue,999.0,480.0,15
+ABC Garments,PO-2026-001,INVENTRA Essential,Classic Oxford Shirt,Shirt,SHIRT-OXF-BLU-L,8901234001025,L,Sky Blue,999.0,480.0,12
+ABC Garments,PO-2026-001,INVENTRA Essential,Classic Oxford Shirt,Shirt,SHIRT-OXF-BLU-XL,8901234001032,XL,Sky Blue,999.0,500.0,5
+ABC Garments,PO-2026-001,INVENTRA Executive,Formal Crisp White Shirt,Shirt,SHIRT-OXF-WHT-M,8901234001049,M,Pure White,1299.0,540.0,10
+ABC Garments,PO-2026-001,INVENTRA Executive,Formal Crisp White Shirt,Shirt,SHIRT-OXF-WHT-L,8901234000028,L,Pure White,1299.0,560.0,14
+ABC Garments,PO-2026-001,INVENTRA Coast,Linen Casual Resort Shirt,Shirt,SHIRT-LIN-OLV-M,8901234000035,M,Olive Green,1499.0,640.0,10
+ABC Garments,PO-2026-001,INVENTRA Coast,Linen Casual Resort Shirt,Shirt,SHIRT-LIN-OLV-L,8901234001056,L,Olive Green,1499.0,640.0,8
+ABC Garments,PO-2026-001,INVENTRA Street,Tartan Check Flannel Shirt,Shirt,SHIRT-CHK-RED-S,8901234000042,S,Crimson Check,999.0,450.0,8
+ABC Garments,PO-2026-001,INVENTRA Sport,Knitted Pique Polo Shirt,Shirt,SHIRT-POL-NVY-XL,8901234000059,XL,Navy,899.0,390.0,10
+ABC Garments,PO-2026-001,INVENTRA Denim,Slim Tapered Indigo Jeans,Pant,PANT-DNM-IND-30,8901234001063,30,Deep Indigo,1799.0,720.0,12
+ABC Garments,PO-2026-001,INVENTRA Denim,Slim Tapered Indigo Jeans,Pant,PANT-DNM-IND-32,8901234000066,32,Deep Indigo,1799.0,720.0,16
+ABC Garments,PO-2026-001,INVENTRA Denim,Slim Tapered Indigo Jeans,Pant,PANT-DNM-IND-34,8901234001070,34,Deep Indigo,1799.0,750.0,10
+ABC Garments,PO-2026-001,INVENTRA Essential,Stretch Chino Trousers,Pant,PANT-CHN-KHK-30,8901234001087,30,Khaki,1199.0,520.0,10
+ABC Garments,PO-2026-001,INVENTRA Essential,Stretch Chino Trousers,Pant,PANT-CHN-KHK-32,8901234000073,32,Khaki,1199.0,540.0,14
+ABC Garments,PO-2026-001,INVENTRA Executive,Tailored Formal Trousers,Pant,PANT-FRM-BLK-32,8901234001094,32,Charcoal Black,1599.0,680.0,8
+ABC Garments,PO-2026-001,INVENTRA Executive,Tailored Formal Trousers,Pant,PANT-FRM-BLK-34,8901234000080,34,Charcoal Black,1599.0,680.0,10
+ABC Garments,PO-2026-001,INVENTRA Street,Utility Cargo Pants,Pant,PANT-CRG-OLV-30,8901234000097,30,Army Olive,1399.0,610.0,8
+ABC Garments,PO-2026-001,INVENTRA Sport,Athletic Knit Joggers,Pant,PANT-JOG-GRY-32,8901234000103,32,Heather Grey,999.0,430.0,12

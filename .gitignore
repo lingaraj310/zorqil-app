@@ -1,0 +1,17 @@
+.env
+*.db
+*.db-shm
+*.db-wal
+*.bak
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/.venv/
+backend/logs/
+logs/
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+firmware/*/*.ino
+.DS_Store
+

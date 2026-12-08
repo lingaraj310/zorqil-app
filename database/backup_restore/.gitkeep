@@ -1,0 +1,2 @@
+# Keeps database/backup_restore tracked in Git while ignoring *.bak and *.db files.
+
