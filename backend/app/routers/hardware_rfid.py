@@ -73,6 +73,11 @@ class HardwareUidCaptureIn(BaseModel):
     zone_id: str = Field(default="ZONE-A", description="Store zone identifier")
 
 
+class HardwareDeleteTagIn(BaseModel):
+    device_id: str = Field(default="ESP32_TEAM6_001", description="ESP32 Device ID")
+    rfid_uid: str = Field(..., description="Factory RFID Tag UID to unlink/delete")
+
+
 class HardwareEncodeIn(BaseModel):
     device_id: str = Field(default="ESP32_TEAM6_001", description="ESP32 Device ID")
     rfid_uid: str = Field(..., description="MIFARE Tag UID, e.g. '53 AB FB C8'")
@@ -815,6 +820,10 @@ async def rfid_scan_hardware(payload: HardwareScanIn, db: Session = Depends(get_
         "tag_type": "ISO14443A UID",
     }
 
+    if payload.event_type.strip().lower() == "delete_lookup":
+        db.commit()
+        return record
+
     if DEVICE_RUNTIME_STATE.get("manual_listen_active") and not is_rapid_burst:
         reg_info = _check_uid_registration(db, compact_uid, spaced_uid)
         uid_payload = {
@@ -974,6 +983,89 @@ async def rfid_encode_direct(payload: HardwareEncodeIn, db: Session = Depends(ge
 
     await ws_manager.broadcast("RFID_ENCODE_SUCCESS", result)
     return result
+
+
+@router.post("/delete-tag")
+async def rfid_delete_tag_details(payload: HardwareDeleteTagIn, db: Session = Depends(get_db)):
+    """Unlink/delete registered dress & tag details for a factory UID (UID-only delete mode)."""
+    from ..services.inventory_service import evaluate_stock_alerts
+
+    spaced_uid, compact_uid = _normalize_uid(payload.rfid_uid)
+    if not compact_uid or not re.fullmatch(r"[0-9A-F]+", compact_uid):
+        raise HTTPException(400, f"Invalid RFID UID '{payload.rfid_uid}'. Expected hexadecimal UID bytes.")
+
+    now = datetime.now(timezone.utc)
+    DEVICE_RUNTIME_STATE["device_id"] = payload.device_id
+    DEVICE_RUNTIME_STATE["last_heartbeat_at"] = now
+    DEVICE_RUNTIME_STATE["last_rfid_uid"] = spaced_uid
+    _upsert_device_record(db, device_id=payload.device_id, now=now)
+
+    tags = db.scalars(select(RfidTag).where(RfidTag.epc.in_([compact_uid, spaced_uid]))).all()
+    items = db.scalars(select(Item).where(Item.epc.in_([compact_uid, spaced_uid]))).all()
+
+    if not tags and not items:
+        db.commit()
+        return {
+            "status": "not_found",
+            "device_id": payload.device_id,
+            "rfid_uid": spaced_uid,
+            "compact_uid": compact_uid,
+            "message": f"Tag UID '{spaced_uid}' is not registered.",
+        }
+
+    ref_sku = tags[0].sku if tags else items[0].sku
+    ref_status = tags[0].status if tags else "ENCODED"
+    ref_zone = tags[0].current_zone_id if tags else None
+    prod = db.get(Product, ref_sku) if ref_sku else None
+    deleted_name = prod.name if prod else (ref_sku or "Unknown Product")
+
+    # Delete RfidTag rows first (holds FK to items.item_id) then Item rows (cascades EncodingLogs)
+    for t in tags:
+        db.delete(t)
+    db.flush()
+    for it in items:
+        db.delete(it)
+
+    db.add(
+        InventoryMovement(
+            epc=compact_uid,
+            sku=ref_sku or "UNKNOWN",
+            event_type="UNLINKED",
+            from_status=ref_status,
+            to_status="UNREGISTERED",
+            from_zone_id=ref_zone,
+            to_zone_id=None,
+            actor=payload.device_id,
+            notes=f"Tag details deleted via {payload.device_id} (UID: {spaced_uid})",
+            is_simulated=False,
+        )
+    )
+
+    evaluate_stock_alerts(db)
+    db.commit()
+
+    # Clear cached references in in-memory stream/buffer
+    LIVE_SCANS[:] = [s for s in LIVE_SCANS if s.get("compact_uid") != compact_uid]
+    cap = DEVICE_RUNTIME_STATE.get("manual_uid_capture")
+    if cap and cap.get("compact_uid") == compact_uid:
+        DEVICE_RUNTIME_STATE["manual_uid_capture"] = None
+    DEVICE_RUNTIME_STATE["last_product_code"] = None
+    DEVICE_RUNTIME_STATE["last_item_id"] = None
+
+    deleted_payload = {
+        "status": "deleted",
+        "device_id": payload.device_id,
+        "rfid_uid": spaced_uid,
+        "compact_uid": compact_uid,
+        "sku": ref_sku,
+        "product_name": deleted_name,
+        "deleted_at": now.isoformat(),
+        "message": f"Deleted tag details for '{deleted_name}' (UID: {spaced_uid}).",
+    }
+    await ws_manager.broadcast("RFID_TAG_DELETED", deleted_payload)
+    await ws_manager.broadcast("CATALOG_UPDATED", {"sku": ref_sku})
+    await ws_manager.broadcast("RFID_HARDWARE_STATUS", _get_device_status_dict(db))
+    return deleted_payload
 
 
 @router.post("/encode-result")
@@ -1492,6 +1584,7 @@ async def rfid_simulate_scan(
 router_v1.add_api_route("/scan", rfid_scan_hardware, methods=["POST"])
 router_v1.add_api_route("/encoding-uid", rfid_capture_encoding_uid, methods=["POST"])
 router_v1.add_api_route("/encode", rfid_encode_direct, methods=["POST"])
+router_v1.add_api_route("/delete-tag", rfid_delete_tag_details, methods=["POST"])
 router_v1.add_api_route("/encode-result", rfid_encode_result_alias, methods=["POST"])
 router_v1.add_api_route("/status", rfid_hardware_status, methods=["GET"])
 router_v1.add_api_route("/hardware-status", rfid_hardware_status_alias, methods=["GET"])

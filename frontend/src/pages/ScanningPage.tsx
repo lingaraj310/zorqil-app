@@ -3,8 +3,10 @@ import {
   AlertCircle,
   AlertTriangle,
   Cpu,
+  Eye,
   Filter,
   Layers,
+  MapPin,
   Nfc,
   Play,
   RefreshCw,
@@ -22,6 +24,7 @@ import { endpoints } from "../api/endpoints";
 import { DataTable } from "../components/common/DataTable";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { useLiveStream } from "../context/LiveStreamContext";
+import { useVoice } from "../context/VoiceContext";
 import type {
   HardwareScanRecord,
   HardwareStatus,
@@ -56,6 +59,7 @@ const playRfidBeep = () => {
 
 export const ScanningPage: React.FC = () => {
   const { eventTick, lastEvent, wsConnected } = useLiveStream();
+  const { announceEvent, announceBackendError } = useVoice();
 
   // Hardware Reader Status Panel State
   const [hardware, setHardware] = useState<HardwareStatus | null>(null);
@@ -77,6 +81,8 @@ export const ScanningPage: React.FC = () => {
     unknown_rfid_tags: 0,
   });
   const [latestScanId, setLatestScanId] = useState<string | null>(null);
+  const [detailScan, setDetailScan] = useState<HardwareScanRecord | null>(null);
+  const [autoOpenDialog, setAutoOpenDialog] = useState(false);
 
   // Scan History Filters
   const [filterDate, setFilterDate] = useState("");
@@ -138,6 +144,17 @@ export const ScanningPage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
+  // Close product detail dialog on Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && detailScan) {
+        setDetailScan(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailScan]);
+
   // Reactive WebSocket event handler
   useEffect(() => {
     if (!lastEvent) return;
@@ -150,22 +167,34 @@ export const ScanningPage: React.FC = () => {
       if (isScanning || isPhysicalHardwareRead || hardware?.current_mode === "SCANNING") {
         if (isPhysicalHardwareRead) playRfidBeep();
         setScans((prev) => [record, ...prev.filter((s) => s.id !== record.id)]);
+        if (autoOpenDialog) {
+          setDetailScan(record);
+        }
         void endpoints.hardwareSummary().then(setSummary).catch(() => {});
       }
     } else if (lastEvent.type === "RFID_SCAN_CLEARED" && lastEvent.payload) {
       setScans([]);
       setSummary(lastEvent.payload as unknown as HardwareSummary);
       setLatestScanId(null);
+      setDetailScan(null);
+    } else if (lastEvent.type === "RFID_TAG_DELETED" && lastEvent.payload) {
+      const deletedUid = String((lastEvent.payload as { compact_uid?: string }).compact_uid || "");
+      if (deletedUid) {
+        setScans((prev) => prev.filter((s) => s.compact_uid !== deletedUid));
+        setDetailScan((prev) => (prev?.compact_uid === deletedUid ? null : prev));
+      }
+      void endpoints.hardwareSummary().then(setSummary).catch(() => {});
     } else if (lastEvent.type === "RFID_HARDWARE_STATUS" && lastEvent.payload) {
       const hw = lastEvent.payload as unknown as HardwareStatus;
       setHardware(hw);
       if (hw.current_mode === "SCANNING") setIsScanning(true);
     }
-  }, [lastEvent, isScanning, hardware?.current_mode]);
+  }, [lastEvent, isScanning, hardware?.current_mode, autoOpenDialog]);
 
   // Controls Handlers
   const handleStartScanning = async () => {
     setIsScanning(true);
+    announceEvent("INVENTORY_MODE", { uid: "MODE" });
     try {
       await endpoints.deviceEnqueueCommand({
         device_id: hardware?.device_id || "ESP32_TEAM6_001",
@@ -216,6 +245,7 @@ export const ScanningPage: React.FC = () => {
       const sum = await endpoints.hardwareSummary();
       setSummary(sum);
     } catch (err) {
+      announceBackendError();
       console.error("Simulated scan failed:", err);
     }
   };
@@ -535,112 +565,154 @@ export const ScanningPage: React.FC = () => {
       {/* ========================================================================= */}
       {activeScan && (
         <div
-          className={`rounded-2xl border p-4 sm:p-5 shadow-xs transition-colors ${
+          className={`rounded-2xl border overflow-hidden shadow-xs transition-colors ${
             activeScan.scan_status === "MATCHED"
-              ? "border-emerald-200 dark:border-emerald-800/70 bg-white dark:bg-slate-900"
+              ? "border-blue-200/90 dark:border-blue-800/70 bg-white dark:bg-slate-900"
               : "border-rose-200 dark:border-rose-800/70 bg-rose-50/40 dark:bg-rose-950/20"
           }`}
         >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-4 min-w-0">
+          {/* Spotlight Card Porcelain Header Strip */}
+          <div className="px-4 sm:px-5 py-2.5 bg-[#fbfcfe] dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
+                Scanned Dress Details
+              </span>
               {activeScan.scan_status === "MATCHED" ? (
-                <img
-                  src={getApparelImage(
-                    activeScan.sku || activeScan.product_code,
-                    activeScan.product_name,
-                    activeScan.category,
-                    activeScan.color
-                  )}
-                  alt={activeScan.product_name}
-                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover object-top border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0"
+                <StatusBadge
+                  status="HEALTHY"
+                  label={activeScan.is_duplicate ? `IDENTIFIED · READ #${activeScan.read_count}` : "IDENTIFIED"}
                 />
               ) : (
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400">
-                  <AlertCircle className="w-8 h-8" />
+                <StatusBadge status="CRITICAL" label="UNREGISTERED TAG" />
+              )}
+              {activeScan.tag_status && activeScan.scan_status === "MATCHED" && (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800">
+                  {activeScan.tag_status}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAutoOpenDialog((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                  autoOpenDialog
+                    ? "bg-blue-50 border-blue-300 text-blue-700"
+                    : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50"
+                }`}
+                title="Automatically pop open the product dialog when a hardware scan arrives"
+              >
+                <span>{autoOpenDialog ? "Auto-Popup: On" : "Auto-Popup: Off"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDetailScan(activeScan)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xs transition"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>View Product</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex flex-col sm:flex-row items-start gap-4 min-w-0 flex-1">
+              {activeScan.scan_status === "MATCHED" ? (
+                <button
+                  type="button"
+                  onClick={() => setDetailScan(activeScan)}
+                  className="group relative shrink-0 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shadow-2xs"
+                  title="Open product detail dialog"
+                >
+                  <img
+                    src={getApparelImage(
+                      activeScan.sku || activeScan.product_code,
+                      activeScan.product_name,
+                      activeScan.category,
+                      activeScan.color
+                    )}
+                    alt={activeScan.product_name}
+                    className="w-24 h-24 sm:w-28 sm:h-28 object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                  />
+                </button>
+              ) : (
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400">
+                  <AlertCircle className="w-9 h-9" />
                 </div>
               )}
 
-              <div className="min-w-0 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Latest Hardware Scan
-                  </span>
-                  {activeScan.scan_status === "MATCHED" ? (
-                    <StatusBadge
-                      status="HEALTHY"
-                      label={activeScan.is_duplicate ? `MATCHED · READ #${activeScan.read_count}` : "IDENTIFIED"}
-                    />
-                  ) : (
-                    <StatusBadge status="CRITICAL" label="UNREGISTERED TAG" />
-                  )}
-                  {activeScan.tag_status && activeScan.scan_status === "MATCHED" && (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                      {activeScan.tag_status}
-                    </span>
-                  )}
+              <div className="min-w-0 flex-1 space-y-3">
+                <div>
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate font-display">
+                    {activeScan.product_name}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+                    SKU: <strong className="text-blue-600 dark:text-blue-400">{activeScan.product_code}</strong>
+                    {" · "}UID: <strong className="text-slate-800 dark:text-slate-200">{activeScan.rfid_uid}</strong>
+                    {activeScan.gtin_barcode ? ` · Barcode: ${activeScan.gtin_barcode}` : ""}
+                  </p>
                 </div>
 
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
-                  {activeScan.product_name}
-                </h3>
-
                 {activeScan.scan_status === "MATCHED" ? (
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-                    <span>
-                      Brand: <strong className="text-slate-900 dark:text-white">{activeScan.brand}</strong>
-                    </span>
-                    <span>
-                      Category: <strong className="text-slate-900 dark:text-white">{activeScan.category}</strong>
-                    </span>
-                    <span>
-                      Size: <strong className="text-slate-900 dark:text-white">{activeScan.size}</strong>
-                    </span>
-                    <span>
-                      Color: <strong className="text-slate-900 dark:text-white">{activeScan.color}</strong>
-                    </span>
-                    {activeScan.fabric && activeScan.fabric !== "-" && (
-                      <span>
-                        Fabric: <strong className="text-slate-900 dark:text-white">{activeScan.fabric}</strong>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                    <div className="rounded-xl bg-[#fbfcfe] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2">
+                      <span className="text-[10px] text-slate-400 block uppercase font-semibold">Brand</span>
+                      <span className="font-semibold text-slate-900 dark:text-white truncate block">{activeScan.brand}</span>
+                    </div>
+                    <div className="rounded-xl bg-[#fbfcfe] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2">
+                      <span className="text-[10px] text-slate-400 block uppercase font-semibold">Category</span>
+                      <span className="font-semibold text-slate-900 dark:text-white truncate block">{activeScan.category}</span>
+                    </div>
+                    <div className="rounded-xl bg-[#fbfcfe] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2">
+                      <span className="text-[10px] text-slate-400 block uppercase font-semibold">Size</span>
+                      <span className="font-semibold text-slate-900 dark:text-white block">{activeScan.size}</span>
+                    </div>
+                    <div className="rounded-xl bg-[#fbfcfe] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2">
+                      <span className="text-[10px] text-slate-400 block uppercase font-semibold">Color</span>
+                      <span className="font-semibold text-slate-900 dark:text-white truncate block">{activeScan.color}</span>
+                    </div>
+                    <div className="rounded-xl bg-[#fbfcfe] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2">
+                      <span className="text-[10px] text-slate-400 block uppercase font-semibold">Fabric</span>
+                      <span className="font-semibold text-slate-900 dark:text-white truncate block">
+                        {activeScan.fabric && activeScan.fabric !== "-" ? activeScan.fabric : "100% Cotton"}
                       </span>
-                    )}
+                    </div>
+                    <div className="rounded-xl bg-[#fbfcfe] dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2">
+                      <span className="text-[10px] text-slate-400 block uppercase font-semibold">Zone</span>
+                      <span className="font-mono font-semibold text-blue-700 dark:text-blue-400 truncate block">{activeScan.assigned_zone}</span>
+                    </div>
                   </div>
                 ) : (
                   <p className="text-xs text-rose-700 dark:text-rose-300">
                     This factory UID is not yet linked to a dress. Open <strong>RFID Encoding → Manual Adding</strong> to register it.
                   </p>
                 )}
-
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  <span>
-                    UID: <strong className="text-slate-900 dark:text-white">{activeScan.rfid_uid}</strong>
-                  </span>
-                  <span>
-                    SKU: <strong className="text-blue-600 dark:text-blue-400">{activeScan.product_code}</strong>
-                  </span>
-                  {activeScan.gtin_barcode && (
-                    <span>Barcode: {activeScan.gtin_barcode}</span>
-                  )}
-                  <span>Zone: {activeScan.assigned_zone}</span>
-                  <span>Time: {formatShortDate(activeScan.scan_time)}</span>
-                </div>
               </div>
             </div>
 
             {activeScan.scan_status === "MATCHED" && (
-              <div className="flex md:flex-col items-baseline md:items-end justify-between gap-1 shrink-0 md:border-l md:border-slate-100 md:dark:border-slate-800 md:pl-5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Selling Price
-                </span>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-                    {activeScan.price > 0 ? formatInrWhole(activeScan.price) : "-"}
+              <div className="rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 px-5 py-3.5 flex lg:flex-col items-center lg:items-end justify-between gap-2 shrink-0 min-w-[160px]">
+                <div className="lg:text-right">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400 block">
+                    Selling Price
                   </span>
-                  {activeScan.mrp && activeScan.mrp > activeScan.price && (
-                    <span className="text-xs text-slate-400 line-through tabular-nums">
-                      {formatInrWhole(activeScan.mrp)}
+                  <div className="flex items-baseline gap-2 lg:justify-end">
+                    <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                      {activeScan.price > 0 ? formatInrWhole(activeScan.price) : "-"}
                     </span>
-                  )}
+                    {activeScan.mrp && activeScan.mrp > activeScan.price && (
+                      <span className="text-xs text-slate-400 line-through tabular-nums">
+                        {formatInrWhole(activeScan.mrp)}
+                      </span>
+                    )}
+                  </div>
                 </div>
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  {formatShortDate(activeScan.scan_time)}
+                </span>
               </div>
             )}
           </div>
@@ -738,6 +810,7 @@ export const ScanningPage: React.FC = () => {
                         <th className="py-2.5 px-4">Zone</th>
                         <th className="py-2.5 px-4">Timestamp</th>
                         <th className="py-2.5 px-4 text-center">Status</th>
+                        <th className="py-2.5 px-4 text-right">View</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -746,10 +819,13 @@ export const ScanningPage: React.FC = () => {
                         return (
                           <tr
                             key={r.id}
-                            onClick={() => setLatestScanId(r.id)}
+                            onClick={() => {
+                              setLatestScanId(r.id);
+                              setDetailScan(r);
+                            }}
                             className={`cursor-pointer transition-colors ${
                               isLatest
-                                ? "bg-emerald-50/70 dark:bg-emerald-950/30 font-medium"
+                                ? "bg-blue-50/70 dark:bg-blue-950/30 font-medium"
                                 : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
                             }`}
                           >
@@ -788,6 +864,20 @@ export const ScanningPage: React.FC = () => {
                               ) : (
                                 <StatusBadge status="WARNING" label="DUPLICATE" />
                               )}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setLatestScanId(r.id);
+                                  setDetailScan(r);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] transition"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View
+                              </button>
                             </td>
                           </tr>
                         );
@@ -938,12 +1028,204 @@ export const ScanningPage: React.FC = () => {
                       </div>
                     ),
                   },
+                  {
+                    key: "view",
+                    header: "Details",
+                    render: (r) => (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLatestScanId(r.id);
+                          setDetailScan(r);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] transition"
+                      >
+                        <Eye className="w-3 h-3" />
+                        View
+                      </button>
+                    ),
+                  },
                 ]}
               />
             </div>
           </div>
         )}
       </div>
+
+      {/* ========================================================================= */}
+      {/* 4. PRODUCT DETAILS DIALOGUE BOX (MODAL)                                   */}
+      {/* ========================================================================= */}
+      {detailScan && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs"
+          onClick={() => setDetailScan(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scanned-product-dialog-title"
+            className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden animate-in fade-in duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Dialog Header */}
+            <div className="px-5 py-4 bg-[#fbfcfe] dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
+                  <Shirt className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="scanned-product-dialog-title"
+                    className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate font-display"
+                  >
+                    Scanned Product Details
+                  </h3>
+                  <p className="text-[11px] font-mono text-slate-500 truncate">
+                    {detailScan.device_id} · {formatShortDate(detailScan.scan_time)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailScan(null)}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white transition"
+                aria-label="Close product dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Dialog Body */}
+            <div className="p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row gap-5 items-start">
+                {detailScan.scan_status === "MATCHED" ? (
+                  <img
+                    src={getApparelImage(
+                      detailScan.sku || detailScan.product_code,
+                      detailScan.product_name,
+                      detailScan.category,
+                      detailScan.color
+                    )}
+                    alt={detailScan.product_name}
+                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl object-cover object-top border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0 shadow-xs"
+                  />
+                ) : (
+                  <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0 text-rose-600">
+                    <AlertCircle className="w-10 h-10" />
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detailScan.scan_status === "MATCHED" ? (
+                      <StatusBadge
+                        status="HEALTHY"
+                        label={detailScan.is_duplicate ? `IDENTIFIED · READ #${detailScan.read_count}` : "IDENTIFIED"}
+                      />
+                    ) : (
+                      <StatusBadge status="CRITICAL" label="UNREGISTERED TAG" />
+                    )}
+                    {detailScan.tag_status && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                        {detailScan.tag_status}
+                      </span>
+                    )}
+                    {detailScan.uid_bytes && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 text-slate-600">
+                        {detailScan.uid_bytes}-byte UID
+                      </span>
+                    )}
+                  </div>
+
+                  <h4 className="text-xl font-bold text-slate-900 dark:text-white font-display">
+                    {detailScan.product_name}
+                  </h4>
+
+                  {detailScan.scan_status === "MATCHED" ? (
+                    <div className="flex flex-wrap items-baseline gap-3">
+                      <span className="text-2xl font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
+                        {detailScan.price > 0 ? formatInrWhole(detailScan.price) : "-"}
+                      </span>
+                      {detailScan.mrp && detailScan.mrp > detailScan.price && (
+                        <span className="text-xs text-slate-400 line-through tabular-nums">
+                          MRP {formatInrWhole(detailScan.mrp)}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-rose-700">
+                      This RFID tag UID is not currently registered to any product. Use <strong>RFID Encoding → Manual Adding</strong> to associate it with dress details.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Structured Attribute Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Tag Factory UID</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-white break-all">{detailScan.rfid_uid}</span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">SKU / Code</span>
+                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400 break-all">{detailScan.product_code}</span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Barcode / EAN</span>
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{detailScan.gtin_barcode || "-"}</span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Brand</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{detailScan.brand}</span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Category</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{detailScan.category}</span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Size &amp; Color</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {detailScan.size} · {detailScan.color}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Fabric</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {detailScan.fabric && detailScan.fabric !== "-" ? detailScan.fabric : "-"}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Assigned Zone</span>
+                  <span className="font-mono font-semibold text-blue-700 dark:text-blue-400 inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3" />
+                    {detailScan.assigned_zone}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-[#fbfcfe] dark:bg-slate-800/60 p-3">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Item ID / Reads</span>
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {detailScan.item_id || "-"} · {detailScan.read_count} read{detailScan.read_count === 1 ? "" : "s"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Dialog Footer */}
+            <div className="px-5 py-3.5 bg-[#fbfcfe] dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <span className="text-[11px] font-mono text-slate-400">
+                {detailScan.hardware_model} · {detailScan.tag_type}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDetailScan(null)}
+                className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

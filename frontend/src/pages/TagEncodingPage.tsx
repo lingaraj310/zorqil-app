@@ -987,9 +987,9 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
             type="button"
             onClick={() => setStationTab("bulk")}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
-              stationTab === "bulk"
-                ? "bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600 shadow-xs"
-                : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                stationTab === "bulk"
+                  ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                  : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-blue-50/60 hover:text-blue-700 dark:hover:bg-slate-800"
             }`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -1000,9 +1000,9 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
             type="button"
             onClick={() => setStationTab("usb_station")}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
-              stationTab === "usb_station"
-                ? "bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600 shadow-xs"
-                : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                stationTab === "usb_station"
+                  ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                  : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-blue-50/60 hover:text-blue-700 dark:hover:bg-slate-800"
             }`}
           >
             <ScanBarcode className="w-3.5 h-3.5" />
@@ -1208,7 +1208,7 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
                   <button
                     type="button"
                     onClick={() => void runProcessingPipeline(previewResult.rows)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white font-semibold text-xs transition"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition"
                   >
                     <span>Start Processing &amp; Assign EPCs</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -1314,7 +1314,7 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
                 type="button"
                 onClick={() => setCurrentStep("3_inventory_table")}
                 disabled={!isProcessingDone}
-                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-semibold text-xs transition"
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-semibold text-xs transition"
               >
                 <span>View Garment Inventory</span>
                 <ArrowRight className="w-4 h-4" />
@@ -1357,8 +1357,8 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
                     }}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
                       selectedCategory === cat.id
-                        ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm"
-                        : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "bg-slate-100 hover:bg-blue-50 hover:text-blue-700 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
                     }`}
                   >
                     <span>{cat.label}</span>
@@ -2031,7 +2031,7 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
                   <button
                     type="submit"
                     disabled={lookingUp || !barcodeInputManual.trim()}
-                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-medium text-xs transition disabled:opacity-50"
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs transition disabled:opacity-50"
                   >
                     {lookingUp ? "Resolving..." : "Lookup"}
                   </button>

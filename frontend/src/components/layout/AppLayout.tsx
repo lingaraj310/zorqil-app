@@ -23,6 +23,8 @@ import {
   Sun,
   Tag,
   User,
+  Volume2,
+  VolumeX,
   Warehouse,
   WifiOff,
   X,
@@ -30,6 +32,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { useLiveStream } from "../../context/LiveStreamContext";
 import { useTheme } from "../../context/ThemeContext";
+import { useVoice } from "../../context/VoiceContext";
 import { SimulatorDrawer } from "./SimulatorDrawer";
 
 export type NavPageId =
@@ -92,6 +95,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   const { user, settings, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { wsConnected, lastEvent } = useLiveStream();
+  const { voice, unlockAndEnable, toggleMute, stopSpeaking } = useVoice();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -163,7 +167,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                 type="button"
                 onClick={() => setSidebarCollapsed(false)}
                 title="Expand Sidebar"
-                className="hidden lg:flex w-8 h-8 rounded-lg bg-slate-900 dark:bg-slate-800 border border-slate-700 p-1.5 items-center justify-center hover:border-blue-500 transition-colors"
+                className="hidden lg:flex w-8 h-8 rounded-lg bg-blue-600 border border-blue-500 p-1.5 items-center justify-center hover:bg-blue-700 transition-colors"
               >
                 <img src="/zorqil-mark.png" alt="Zorqil" className="w-full h-full object-contain" />
               </button>
@@ -220,8 +224,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                         : "justify-between px-3 py-2"
                     } rounded-lg text-[13px] font-medium transition-colors ${
                       active
-                        ? "bg-slate-900 text-white dark:bg-blue-600 dark:text-white"
-                        : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80"
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:bg-blue-50/70 hover:text-blue-700 dark:hover:bg-slate-800/80"
                     }`}
                   >
                     <span className={`flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? "lg:justify-center" : ""}`}>
@@ -363,6 +367,61 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                 <span>Test Tools</span>
               </button>
             )}
+
+            {/* Browser Voice Quick Status / Mute Control */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!voice.supported) return;
+                if (voice.status === "SPEAKING") {
+                  stopSpeaking();
+                } else if (!voice.unlocked) {
+                  unlockAndEnable();
+                } else {
+                  toggleMute();
+                }
+              }}
+              disabled={!voice.supported}
+              title={
+                !voice.supported
+                  ? "Browser speech synthesis unavailable"
+                  : !voice.unlocked
+                  ? "Click to enable browser voice announcements"
+                  : voice.status === "SPEAKING"
+                  ? "Click to stop current announcement"
+                  : voice.prefs.muted || !voice.prefs.enabled
+                  ? "Voice muted — click to unmute"
+                  : "Voice ready — click to mute"
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                voice.status === "UNAVAILABLE"
+                  ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                  : !voice.unlocked
+                  ? "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                  : voice.status === "SPEAKING"
+                  ? "border-blue-300 bg-blue-600 text-white"
+                  : voice.status === "MUTED"
+                  ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                  : "border-slate-200 bg-[#fbfcfe] text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              {voice.status === "MUTED" || voice.status === "UNAVAILABLE" ? (
+                <VolumeX className="w-3.5 h-3.5" />
+              ) : (
+                <Volume2 className={`w-3.5 h-3.5 ${voice.status === "SPEAKING" ? "animate-pulse" : "text-blue-600"}`} />
+              )}
+              <span className="hidden xl:inline">
+                {voice.status === "UNAVAILABLE"
+                  ? "No Voice"
+                  : !voice.unlocked
+                  ? "Enable Voice"
+                  : voice.status === "SPEAKING"
+                  ? "Speaking"
+                  : voice.status === "MUTED"
+                  ? "Voice Muted"
+                  : "Voice Ready"}
+              </span>
+            </button>
 
             <button
               onClick={toggleTheme}

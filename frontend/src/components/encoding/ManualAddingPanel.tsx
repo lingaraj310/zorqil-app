@@ -15,7 +15,9 @@ import {
   Zap,
 } from "lucide-react";
 import { endpoints } from "../../api/endpoints";
+import { ApiRequestError } from "../../api/httpClient";
 import { useLiveStream } from "../../context/LiveStreamContext";
+import { useVoice } from "../../context/VoiceContext";
 import type {
   HardwareScanRecord,
   HardwareStatus,
@@ -80,6 +82,7 @@ interface ManualAddingPanelProps {
 
 export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }) => {
   const { lastEvent, wsConnected } = useLiveStream();
+  const { announceEvent, announceBackendError } = useVoice();
 
   const [hardware, setHardware] = useState<HardwareStatus | null>(null);
   const [zones, setZones] = useState<ZoneSummary[]>([]);
@@ -144,6 +147,7 @@ export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }
     endpoints
       .encodingManualSession({ active: true })
       .then((res) => {
+        announceEvent("ENCODING_MODE", { uid: "MODE" });
         if (res.latest_uid) {
           applyCapturedUid(res.latest_uid);
         }
@@ -177,6 +181,10 @@ export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }
 
     if (lastEvent.type === "RFID_HARDWARE_STATUS" && lastEvent.payload) {
       setHardware(lastEvent.payload as unknown as HardwareStatus);
+    }
+
+    if (lastEvent.type === "RFID_TAG_DELETED") {
+      void loadContextData();
     }
 
     if (lastEvent.type === "RFID_ENCODING_UID_DETECTED" && lastEvent.payload) {
@@ -250,6 +258,7 @@ export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }
       });
       applyCapturedUid(res);
     } catch (err) {
+      announceBackendError();
       setFormError(err instanceof Error ? err.message : "Failed to simulate hardware UID.");
     }
   };
@@ -301,6 +310,9 @@ export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }
       await loadContextData();
       onStored?.();
     } catch (err) {
+      if (!(err instanceof ApiRequestError) || err.status >= 500 || err.status === 0) {
+        announceBackendError();
+      }
       setFormError(err instanceof Error ? err.message : "Failed to store dress details with RFID tag.");
     } finally {
       setSubmitting(false);

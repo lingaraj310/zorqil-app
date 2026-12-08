@@ -145,3 +145,58 @@ def test_manual_uid_capture_store_and_scan_4_7_10_bytes(client: TestClient):
         client.post("/api/v1/encoding/manual/session", json={"active": True})
 
     client.post("/api/v1/encoding/manual/session", json={"active": False})
+
+
+def test_hardware_delete_tag_details_flow(client: TestClient):
+    """Verify delete_lookup, /api/rfid/delete-tag unlink, and re-registration availability."""
+    raw_uid = "04 99 88 77 66 55 44"
+    store_res = client.post(
+        "/api/v1/encoding/manual/store",
+        json={
+            "rfid_uid": raw_uid,
+            "product_name": "Delete Test Floral Dress",
+            "category": "Dress",
+            "brand": "ZORQIL",
+            "size": "S",
+            "color": "Emerald Green",
+            "selling_price": 1399.0,
+        },
+    )
+    assert store_res.status_code == 200, store_res.text
+
+    # Lookup in delete mode returns MATCHED without creating an inventory scan entry
+    lookup_res = client.post(
+        "/api/rfid/scan",
+        json={
+            "device_id": "ESP32_TEAM6_001",
+            "rfid_uid": raw_uid,
+            "event_type": "delete_lookup",
+        },
+    )
+    assert lookup_res.status_code == 200, lookup_res.text
+    assert lookup_res.json()["scan_status"] == "MATCHED"
+    assert lookup_res.json()["product_name"] == "Delete Test Floral Dress"
+
+    # Delete tag details
+    del_res = client.post(
+        "/api/rfid/delete-tag",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": raw_uid},
+    )
+    assert del_res.status_code == 200, del_res.text
+    assert del_res.json()["status"] == "deleted"
+
+    # Deleting again returns not_found
+    del_again = client.post(
+        "/api/rfid/delete-tag",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": raw_uid},
+    )
+    assert del_again.status_code == 200
+    assert del_again.json()["status"] == "not_found"
+
+    # Subsequent scan returns UNKNOWN_TAG
+    scan_after = client.post(
+        "/api/rfid/scan",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": raw_uid, "event_type": "inventory_scan"},
+    )
+    assert scan_after.status_code == 200
+    assert scan_after.json()["scan_status"] == "UNKNOWN_TAG"

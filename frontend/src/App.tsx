@@ -5,6 +5,7 @@ import { AppLayout, type NavPageId } from "./components/layout/AppLayout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { LiveStreamProvider, useLiveStream } from "./context/LiveStreamContext";
 import { ThemeProvider } from "./context/ThemeContext";
+import { VoiceProvider } from "./context/VoiceContext";
 import { LoginPage } from "./pages/LoginPage";
 
 // Lazy-load workspace pages (splits Three.js Store3DCanvas out of the initial login bundle)
@@ -103,7 +104,9 @@ const RootRouter: React.FC = () => {
 
   return (
     <LiveStreamProvider enabled={Boolean(user)}>
-      <AuthenticatedShell />
+      <VoiceProvider>
+        <AuthenticatedShell />
+      </VoiceProvider>
     </LiveStreamProvider>
   );
 };

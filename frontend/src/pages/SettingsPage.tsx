@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { endpoints } from "../api/endpoints";
 import { StatusBadge } from "../components/common/StatusBadge";
+import { VoiceSettingsPanel } from "../components/settings/VoiceSettingsPanel";
 import { useAuth } from "../context/AuthContext";
 import { useLiveStream } from "../context/LiveStreamContext";
 import { useTheme } from "../context/ThemeContext";
@@ -271,12 +272,15 @@ export const SettingsPage: React.FC = () => {
             status={form.env_mode === "production" ? "HEALTHY" : "SIMULATED"}
             label={`ENV_MODE=${form.env_mode.toUpperCase()}`}
           />
-          {isManager && (
+          {/* Browser Voice Assistant & Spoken Announcements */}
+      <VoiceSettingsPanel />
+
+      {isManager && (
             <button
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 disabled:opacity-60 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold px-4 py-2 disabled:opacity-60 transition-colors"
             >
               <Save className="w-4 h-4" />
               {saving ? "Saving..." : "Save changes"}
@@ -633,7 +637,10 @@ export const SettingsPage: React.FC = () => {
                     )}
                   </button>
                 </div>
-                {isManager && (
+                {/* Browser Voice Assistant & Spoken Announcements */}
+      <VoiceSettingsPanel />
+
+      {isManager && (
                   <button
                     type="button"
                     onClick={() => void handleRemoveDevice(dev.device_id)}
@@ -687,7 +694,7 @@ export const SettingsPage: React.FC = () => {
             />
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 dark:bg-blue-600 text-white font-semibold py-2 px-3 hover:opacity-90"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-3 transition"
             >
               <Plus className="w-3.5 h-3.5" />
               Pair Device ID
@@ -697,6 +704,9 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Staff & RBAC User Management + Simulation Purge (Manager Only) */}
+      {/* Browser Voice Assistant & Spoken Announcements */}
+      <VoiceSettingsPanel />
+
       {isManager && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
