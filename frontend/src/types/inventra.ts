@@ -422,13 +422,20 @@ export interface HardwareScanRecord {
   device_id: string;
   rfid_uid: string;
   compact_uid: string;
+  uid_bytes?: number | null;
+  item_id?: string | null;
+  sku?: string;
+  gtin_barcode?: string | null;
   product_code: string;
   product_name: string;
   brand: string;
   category: string;
   size: string;
   color: string;
+  fabric?: string;
   price: number;
+  mrp?: number;
+  tag_status?: string;
   assigned_zone: string;
   scan_time: string;
   scan_status: "MATCHED" | "UNKNOWN_TAG" | "DUPLICATE";
@@ -438,6 +445,47 @@ export interface HardwareScanRecord {
   hardware_model: string;
   operating_frequency: string;
   tag_type: string;
+}
+
+export interface ManualCapturedUid {
+  capture_id: string;
+  device_id: string;
+  rfid_uid: string;
+  compact_uid: string;
+  uid_bytes: number;
+  zone_id: string;
+  detected_at: string;
+  already_registered: boolean;
+  existing_sku?: string | null;
+  existing_item_id?: string | null;
+  existing_product_name?: string | null;
+  existing_status?: string | null;
+}
+
+export interface ManualStoreResponse {
+  status: string;
+  device_id: string;
+  item_id: string;
+  rfid_uid: string;
+  compact_uid: string;
+  uid_bytes: number;
+  sku: string;
+  product_code: string;
+  gtin_barcode: string;
+  barcode: string;
+  product_name: string;
+  brand: string;
+  category: string;
+  size: string;
+  color: string;
+  fabric: string;
+  price: number;
+  selling_price: number;
+  mrp_price: number;
+  assigned_zone: string;
+  tag_status: string;
+  encoded_at: string;
+  message: string;
 }
 
 export interface HardwareStatus {

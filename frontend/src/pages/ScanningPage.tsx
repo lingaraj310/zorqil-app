@@ -29,6 +29,7 @@ import type {
   ZoneSummary,
 } from "../types/inventra";
 import { formatInrWhole, formatShortDate } from "../utils/format";
+import { getApparelImage } from "../utils/apparel";
 
 // Web Audio API helper for realistic RFID antenna chirp
 const playRfidBeep = () => {
@@ -108,6 +109,9 @@ export const ScanningPage: React.FC = () => {
       if (hist) {
         setScans(hist.scans);
         setSummary(hist.summary);
+        if (hist.scans.length > 0) {
+          setLatestScanId((prev) => prev || hist.scans[0].id);
+        }
       }
     } catch (err) {
       console.error("Failed to load scanner data:", err);
@@ -215,6 +219,15 @@ export const ScanningPage: React.FC = () => {
       console.error("Simulated scan failed:", err);
     }
   };
+
+  const activeScan = useMemo(() => {
+    if (scans.length === 0) return null;
+    if (latestScanId) {
+      const found = scans.find((s) => s.id === latestScanId);
+      if (found) return found;
+    }
+    return scans[0];
+  }, [scans, latestScanId]);
 
   const isConnected = hardware?.esp32_status === "Connected";
 
@@ -518,6 +531,123 @@ export const ScanningPage: React.FC = () => {
       </div>
 
       {/* ========================================================================= */}
+      {/* 2B. LIVE SCANNED DRESS DETAILS SPOTLIGHT CARD                            */}
+      {/* ========================================================================= */}
+      {activeScan && (
+        <div
+          className={`rounded-2xl border p-4 sm:p-5 shadow-xs transition-colors ${
+            activeScan.scan_status === "MATCHED"
+              ? "border-emerald-200 dark:border-emerald-800/70 bg-white dark:bg-slate-900"
+              : "border-rose-200 dark:border-rose-800/70 bg-rose-50/40 dark:bg-rose-950/20"
+          }`}
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-4 min-w-0">
+              {activeScan.scan_status === "MATCHED" ? (
+                <img
+                  src={getApparelImage(
+                    activeScan.sku || activeScan.product_code,
+                    activeScan.product_name,
+                    activeScan.category,
+                    activeScan.color
+                  )}
+                  alt={activeScan.product_name}
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover object-top border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0"
+                />
+              ) : (
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400">
+                  <AlertCircle className="w-8 h-8" />
+                </div>
+              )}
+
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Latest Hardware Scan
+                  </span>
+                  {activeScan.scan_status === "MATCHED" ? (
+                    <StatusBadge
+                      status="HEALTHY"
+                      label={activeScan.is_duplicate ? `MATCHED · READ #${activeScan.read_count}` : "IDENTIFIED"}
+                    />
+                  ) : (
+                    <StatusBadge status="CRITICAL" label="UNREGISTERED TAG" />
+                  )}
+                  {activeScan.tag_status && activeScan.scan_status === "MATCHED" && (
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      {activeScan.tag_status}
+                    </span>
+                  )}
+                </div>
+
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                  {activeScan.product_name}
+                </h3>
+
+                {activeScan.scan_status === "MATCHED" ? (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                    <span>
+                      Brand: <strong className="text-slate-900 dark:text-white">{activeScan.brand}</strong>
+                    </span>
+                    <span>
+                      Category: <strong className="text-slate-900 dark:text-white">{activeScan.category}</strong>
+                    </span>
+                    <span>
+                      Size: <strong className="text-slate-900 dark:text-white">{activeScan.size}</strong>
+                    </span>
+                    <span>
+                      Color: <strong className="text-slate-900 dark:text-white">{activeScan.color}</strong>
+                    </span>
+                    {activeScan.fabric && activeScan.fabric !== "-" && (
+                      <span>
+                        Fabric: <strong className="text-slate-900 dark:text-white">{activeScan.fabric}</strong>
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-rose-700 dark:text-rose-300">
+                    This factory UID is not yet linked to a dress. Open <strong>RFID Encoding → Manual Adding</strong> to register it.
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  <span>
+                    UID: <strong className="text-slate-900 dark:text-white">{activeScan.rfid_uid}</strong>
+                  </span>
+                  <span>
+                    SKU: <strong className="text-blue-600 dark:text-blue-400">{activeScan.product_code}</strong>
+                  </span>
+                  {activeScan.gtin_barcode && (
+                    <span>Barcode: {activeScan.gtin_barcode}</span>
+                  )}
+                  <span>Zone: {activeScan.assigned_zone}</span>
+                  <span>Time: {formatShortDate(activeScan.scan_time)}</span>
+                </div>
+              </div>
+            </div>
+
+            {activeScan.scan_status === "MATCHED" && (
+              <div className="flex md:flex-col items-baseline md:items-end justify-between gap-1 shrink-0 md:border-l md:border-slate-100 md:dark:border-slate-800 md:pl-5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Selling Price
+                </span>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {activeScan.price > 0 ? formatInrWhole(activeScan.price) : "-"}
+                  </span>
+                  {activeScan.mrp && activeScan.mrp > activeScan.price && (
+                    <span className="text-xs text-slate-400 line-through tabular-nums">
+                      {formatInrWhole(activeScan.mrp)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
       {/* 3. FULL-WIDTH LIVE RFID SCAN STREAM & SCAN HISTORY TABLE                 */}
       {/* ========================================================================= */}
       <div className="space-y-4">
@@ -616,7 +746,8 @@ export const ScanningPage: React.FC = () => {
                         return (
                           <tr
                             key={r.id}
-                            className={`transition-colors ${
+                            onClick={() => setLatestScanId(r.id)}
+                            className={`cursor-pointer transition-colors ${
                               isLatest
                                 ? "bg-emerald-50/70 dark:bg-emerald-950/30 font-medium"
                                 : "hover:bg-slate-50 dark:hover:bg-slate-800/40"

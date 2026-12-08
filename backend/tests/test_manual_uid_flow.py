@@ -1,0 +1,147 @@
+from fastapi.testclient import TestClient
+
+
+def test_manual_uid_capture_store_and_scan_4_7_10_bytes(client: TestClient):
+    """Verify UID-only capture (4/7/10 bytes), dress registration, duplicate prevention, and scan lookup."""
+    test_cases = [
+        {
+            "raw_uid": "a1b2c3d4",
+            "expected_spaced": "A1 B2 C3 D4",
+            "expected_compact": "A1B2C3D4",
+            "expected_bytes": 4,
+            "name": "Emerald A-Line Midi Dress",
+            "category": "Dress",
+            "brand": "ZORQIL",
+            "size": "M",
+            "color": "Emerald Green",
+            "price": 1599.0,
+            "via_scan_event": False,
+        },
+        {
+            "raw_uid": "04 11 22 33 44 55 66",
+            "expected_spaced": "04 11 22 33 44 55 66",
+            "expected_compact": "04112233445566",
+            "expected_bytes": 7,
+            "name": "Oxford Sky Blue Shirt",
+            "category": "Shirt",
+            "brand": "ZORQIL",
+            "size": "L",
+            "color": "Sky Blue",
+            "price": 1199.0,
+            "via_scan_event": True,
+        },
+        {
+            "raw_uid": "01:02:03:04:05:06:07:08:09:0A",
+            "expected_spaced": "01 02 03 04 05 06 07 08 09 0A",
+            "expected_compact": "0102030405060708090A",
+            "expected_bytes": 10,
+            "name": "Tailored Charcoal Trousers",
+            "category": "Pant",
+            "brand": "ZORQIL Executive",
+            "size": "32",
+            "color": "Charcoal Black",
+            "price": 1799.0,
+            "via_scan_event": False,
+        },
+    ]
+
+    # Activate Manual Adding listener
+    sess_res = client.post("/api/v1/encoding/manual/session", json={"active": True})
+    assert sess_res.status_code == 200
+    assert sess_res.json()["active"] is True
+
+    for case in test_cases:
+        # 1. Hardware sends UID (either via /api/rfid/encoding-uid or /api/rfid/scan event_type="encoding_uid")
+        if case["via_scan_event"]:
+            cap_res = client.post(
+                "/api/rfid/scan",
+                json={
+                    "device_id": "ESP32_TEAM6_001",
+                    "rfid_uid": case["raw_uid"],
+                    "event_type": "encoding_uid",
+                },
+            )
+        else:
+            cap_res = client.post(
+                "/api/rfid/encoding-uid",
+                json={"device_id": "ESP32_TEAM6_001", "rfid_uid": case["raw_uid"]},
+            )
+        assert cap_res.status_code == 200, cap_res.text
+        cap_json = cap_res.json()
+        assert cap_json["rfid_uid"] == case["expected_spaced"]
+        assert cap_json["compact_uid"] == case["expected_compact"]
+        assert cap_json["uid_bytes"] == case["expected_bytes"]
+        assert cap_json["already_registered"] is False
+
+        # Polling endpoint sees latest UID
+        poll_res = client.get("/api/v1/encoding/manual/latest-uid")
+        assert poll_res.status_code == 200
+        assert poll_res.json()["captured"]["compact_uid"] == case["expected_compact"]
+
+        # 2. User fills dress details & clicks Store
+        store_res = client.post(
+            "/api/v1/encoding/manual/store",
+            json={
+                "rfid_uid": case["expected_spaced"],
+                "product_name": case["name"],
+                "category": case["category"],
+                "brand": case["brand"],
+                "size": case["size"],
+                "color": case["color"],
+                "selling_price": case["price"],
+            },
+        )
+        assert store_res.status_code == 200, store_res.text
+        stored = store_res.json()
+        assert stored["status"] == "stored"
+        assert stored["rfid_uid"] == case["expected_spaced"]
+        assert stored["compact_uid"] == case["expected_compact"]
+        assert stored["product_name"] == case["name"]
+        assert stored["sku"]
+        assert stored["gtin_barcode"]
+
+        # 3. Duplicate registration for the same UID is rejected with 409
+        dup_res = client.post(
+            "/api/v1/encoding/manual/store",
+            json={
+                "rfid_uid": case["raw_uid"],
+                "product_name": "Duplicate Attempt",
+                "category": "Dress",
+                "brand": "ZORQIL",
+                "size": "S",
+                "color": "Red",
+                "selling_price": 999.0,
+            },
+        )
+        assert dup_res.status_code == 409
+
+        # 4. Deactivate manual mode, then scan tag on Inventory Scanning -> returns complete dress details
+        client.post("/api/v1/encoding/manual/session", json={"active": False})
+        scan_res = client.post(
+            "/api/rfid/scan",
+            json={
+                "device_id": "ESP32_TEAM6_001",
+                "rfid_uid": case["raw_uid"],
+                "event_type": "inventory_scan",
+                "zone_id": "ZONE-A",
+            },
+        )
+        assert scan_res.status_code == 200, scan_res.text
+        scan_json = scan_res.json()
+        assert scan_json["scan_status"] == "MATCHED"
+        assert scan_json["rfid_uid"] == case["expected_spaced"]
+        assert scan_json["compact_uid"] == case["expected_compact"]
+        assert scan_json["uid_bytes"] == case["expected_bytes"]
+        assert scan_json["product_name"] == case["name"]
+        assert scan_json["brand"] == case["brand"]
+        assert scan_json["category"] == case["category"]
+        assert scan_json["size"] == case["size"]
+        assert scan_json["color"] == case["color"]
+        assert scan_json["price"] == case["price"]
+        assert scan_json["sku"] == stored["sku"]
+        assert scan_json["gtin_barcode"] == stored["gtin_barcode"]
+
+        # Re-enable manual mode for next iteration
+        client.post("/api/v1/encoding/manual/session", json={"active": True})
+
+    client.post("/api/v1/encoding/manual/session", json={"active": False})

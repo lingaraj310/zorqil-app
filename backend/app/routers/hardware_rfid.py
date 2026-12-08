@@ -1,4 +1,5 @@
 import random
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -46,6 +47,8 @@ DEVICE_RUNTIME_STATE: dict[str, Any] = {
     "encoding_status": "IDLE",
     "active_zone": "ZONE-A",
     "active_command_id": None,
+    "manual_listen_active": False,
+    "manual_uid_capture": None,
 }
 
 # Command Queue: command_id -> dict
@@ -58,9 +61,15 @@ DEVICE_COMMANDS: dict[str, dict[str, Any]] = {}
 
 class HardwareScanIn(BaseModel):
     device_id: str = Field(default="ESP32_TEAM6_001", description="ESP32 Device ID")
-    rfid_uid: str = Field(..., description="MIFARE Tag UID, e.g. '53 AB FB C8'")
-    product_code: str | None = Field(default=None, description="Product code from MIFARE Block 4")
-    event_type: str = Field(default="inventory_scan", description="Event type")
+    rfid_uid: str = Field(..., description="Factory RFID Tag UID (4, 7, or 10 bytes hex)")
+    product_code: str | None = Field(default=None, description="Optional product code if present")
+    event_type: str = Field(default="inventory_scan", description="Event type: inventory_scan | encoding_uid")
+    zone_id: str = Field(default="ZONE-A", description="Store zone identifier")
+
+
+class HardwareUidCaptureIn(BaseModel):
+    device_id: str = Field(default="ESP32_TEAM6_001", description="ESP32 Device ID")
+    rfid_uid: str = Field(..., description="Factory RFID Tag UID (4, 7, or 10 bytes hex)")
     zone_id: str = Field(default="ZONE-A", description="Store zone identifier")
 
 
@@ -116,18 +125,38 @@ class DeviceCommandResultIn(BaseModel):
 # =========================================================================
 
 def _normalize_uid(raw: str) -> tuple[str, str]:
-    """Return formatted spaced UID (e.g. '53 AB FB C8') and compact UID (e.g. '53ABFBC8')."""
-    compact = raw.replace(" ", "").strip().upper()
-    if len(compact) == 8:
-        spaced = f"{compact[0:2]} {compact[2:4]} {compact[4:6]} {compact[6:8]}"
-    elif len(compact) == 14:
-        spaced = " ".join([compact[i : i + 2] for i in range(0, 14, 2)])
+    """Return formatted spaced UID (e.g. '53 AB FB C8') and compact uppercase UID (4/7/10-byte & 24-hex EPC)."""
+    compact = re.sub(r"[^0-9A-Za-z]", "", raw or "").upper()
+    if len(compact) in (8, 14, 20):
+        spaced = " ".join(compact[i : i + 2] for i in range(0, len(compact), 2))
     elif len(compact) == 24:
         # Standard GS1 SGTIN-96 / Gen2 24-character EPC: group in 4-hex words
-        spaced = " ".join([compact[i : i + 4] for i in range(0, 24, 4)])
+        spaced = " ".join(compact[i : i + 4] for i in range(0, 24, 4))
     else:
-        spaced = raw.strip().upper()
+        spaced = (raw or "").strip().upper()
     return spaced, compact
+
+
+def _check_uid_registration(db: Session, compact_uid: str, spaced_uid: str) -> dict[str, Any]:
+    """Check whether a physical tag UID is already registered to a product or item."""
+    existing_tag = db.get(RfidTag, compact_uid) or db.get(RfidTag, spaced_uid)
+    existing_item = db.scalar(
+        select(Item).where(Item.epc.in_([compact_uid, spaced_uid])).limit(1)
+    )
+    existing_sku = (
+        existing_tag.sku
+        if existing_tag
+        else (existing_item.sku if existing_item else None)
+    )
+    existing_prod = db.get(Product, existing_sku) if existing_sku else None
+    already_registered = bool(existing_tag or existing_item)
+    return {
+        "already_registered": already_registered,
+        "existing_sku": existing_sku,
+        "existing_item_id": existing_tag.item_id if existing_tag and existing_tag.item_id else (existing_item.item_id if existing_item else None),
+        "existing_product_name": existing_prod.name if existing_prod else existing_sku,
+        "existing_status": existing_tag.status if existing_tag else (existing_item.encoding_status if existing_item else None),
+    }
 
 
 def _get_device_status_dict(db: Session | None = None) -> dict[str, Any]:
@@ -626,9 +655,68 @@ def device_status_get(db: Session = Depends(get_db)):
 # ROUTER: /api/rfid & /api/v1/rfid/hardware
 # =========================================================================
 
+async def _capture_encoding_uid(
+    db: Session,
+    device_id: str,
+    raw_uid: str,
+    zone_id: str = "ZONE-A",
+) -> dict[str, Any]:
+    """Capture a factory UID from ESP32 for webpage Manual Adding registration (UID-only, no Block 4)."""
+    spaced_uid, compact_uid = _normalize_uid(raw_uid)
+    if not compact_uid or not re.fullmatch(r"[0-9A-F]+", compact_uid):
+        raise HTTPException(400, f"Invalid RFID UID '{raw_uid}'. Expected hexadecimal UID bytes.")
+
+    now = datetime.now(timezone.utc)
+    DEVICE_RUNTIME_STATE["device_id"] = device_id
+    DEVICE_RUNTIME_STATE["last_heartbeat_at"] = now
+    DEVICE_RUNTIME_STATE["last_rfid_uid"] = spaced_uid
+    DEVICE_RUNTIME_STATE["current_mode"] = "ENCODING"
+    DEVICE_RUNTIME_STATE["encoding_status"] = "UID_CAPTURED"
+    DEVICE_RUNTIME_STATE["active_zone"] = zone_id
+
+    _upsert_device_record(db, device_id=device_id, now=now)
+    db.commit()
+
+    reg_info = _check_uid_registration(db, compact_uid, spaced_uid)
+    capture_payload: dict[str, Any] = {
+        "capture_id": f"uid_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:4]}",
+        "device_id": device_id,
+        "rfid_uid": spaced_uid,
+        "compact_uid": compact_uid,
+        "uid_bytes": len(compact_uid) // 2,
+        "zone_id": zone_id,
+        "detected_at": now.isoformat(),
+        **reg_info,
+    }
+    DEVICE_RUNTIME_STATE["manual_uid_capture"] = capture_payload
+
+    await ws_manager.broadcast("RFID_ENCODING_UID_DETECTED", capture_payload)
+    await ws_manager.broadcast("RFID_HARDWARE_STATUS", _get_device_status_dict(db))
+    return {"status": "uid_received", **capture_payload}
+
+
+@router.post("/encoding-uid")
+async def rfid_capture_encoding_uid(payload: HardwareUidCaptureIn, db: Session = Depends(get_db)):
+    """Receive a factory UID from ESP32 during Manual Adding / Encoding mode (UID-only)."""
+    return await _capture_encoding_uid(
+        db=db,
+        device_id=payload.device_id,
+        raw_uid=payload.rfid_uid,
+        zone_id=payload.zone_id,
+    )
+
+
 @router.post("/scan")
 async def rfid_scan_hardware(payload: HardwareScanIn, db: Session = Depends(get_db)):
     """Primary endpoint called by physical ESP32 or test client for tag detections."""
+    if payload.event_type.strip().lower() in ("encoding", "encoding_uid", "manual_encode"):
+        return await _capture_encoding_uid(
+            db=db,
+            device_id=payload.device_id,
+            raw_uid=payload.rfid_uid,
+            zone_id=payload.zone_id,
+        )
+
     now = datetime.now(timezone.utc)
     spaced_uid, compact_uid = _normalize_uid(payload.rfid_uid)
 
@@ -654,17 +742,18 @@ async def rfid_scan_hardware(payload: HardwareScanIn, db: Session = Depends(get_
                 product = db.get(Product, matched_item.sku)
 
     if not matched_item:
-        matched_item = db.scalar(select(Item).where(Item.epc == compact_uid).limit(1))
+        matched_item = db.scalar(select(Item).where(Item.epc.in_([compact_uid, spaced_uid])).limit(1))
         if matched_item and not product:
             product = db.get(Product, matched_item.sku)
 
-    if not product:
-        for lookup_key in (compact_uid, spaced_uid):
-            tag = db.get(RfidTag, lookup_key)
-            if tag:
+    matched_tag: RfidTag | None = None
+    for lookup_key in (compact_uid, spaced_uid):
+        tag = db.get(RfidTag, lookup_key)
+        if tag:
+            matched_tag = tag
+            if not product:
                 product = db.get(Product, tag.sku)
-                if product:
-                    break
+            break
 
     # Prototype Presets Fallback
     if not product:
@@ -701,24 +790,45 @@ async def rfid_scan_hardware(payload: HardwareScanIn, db: Session = Depends(get_
         "device_id": payload.device_id,
         "rfid_uid": spaced_uid,
         "compact_uid": compact_uid,
+        "uid_bytes": len(compact_uid) // 2 if compact_uid else None,
         "item_id": matched_item.item_id if matched_item else None,
+        "sku": product.sku if product else (payload.product_code or "UNKNOWN"),
+        "gtin_barcode": product.gtin_barcode if product else (matched_item.barcode if matched_item else None),
         "product_code": product.sku if product else (payload.product_code or "UNKNOWN"),
         "product_name": product.name if product else "Unknown RFID Tag",
         "brand": product.brand if product else "-",
         "category": product.category if product else "Unassigned",
         "size": product.size if product else "-",
         "color": product.color if product else "-",
+        "fabric": product.fabric if product else "-",
         "price": float(product.selling_price) if product else 0.0,
-        "assigned_zone": payload.zone_id or "ZONE-A",
+        "mrp": float(product.mrp_price) if product else 0.0,
+        "tag_status": matched_tag.status if matched_tag else ("UNREGISTERED" if product is None else "ENCODED"),
+        "assigned_zone": (matched_tag.current_zone_id if matched_tag and matched_tag.current_zone_id else (payload.zone_id or "ZONE-A")),
         "scan_time": now.isoformat(),
         "scan_status": scan_status,
         "is_duplicate": is_duplicate,
         "read_count": len(recent_matching) + 1,
-        "memory_block": 4,
+        "memory_block": 0,
         "hardware_model": DEVICE_RUNTIME_STATE["hardware_model"],
         "operating_frequency": "13.56 MHz",
-        "tag_type": "MIFARE Classic 1K",
+        "tag_type": "ISO14443A UID",
     }
+
+    if DEVICE_RUNTIME_STATE.get("manual_listen_active") and not is_rapid_burst:
+        reg_info = _check_uid_registration(db, compact_uid, spaced_uid)
+        uid_payload = {
+            "capture_id": f"uid_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:4]}",
+            "device_id": payload.device_id,
+            "rfid_uid": spaced_uid,
+            "compact_uid": compact_uid,
+            "uid_bytes": len(compact_uid) // 2 if compact_uid else 0,
+            "zone_id": payload.zone_id,
+            "detected_at": now.isoformat(),
+            **reg_info,
+        }
+        DEVICE_RUNTIME_STATE["manual_uid_capture"] = uid_payload
+        await ws_manager.broadcast("RFID_ENCODING_UID_DETECTED", uid_payload)
 
     if is_rapid_burst:
         # Update device heartbeat in DB but avoid flooding LIVE_SCANS / DB on <2s hold burst
@@ -1380,6 +1490,7 @@ async def rfid_simulate_scan(
 # Mount mirrored routes on v1 routers
 # =========================================================================
 router_v1.add_api_route("/scan", rfid_scan_hardware, methods=["POST"])
+router_v1.add_api_route("/encoding-uid", rfid_capture_encoding_uid, methods=["POST"])
 router_v1.add_api_route("/encode", rfid_encode_direct, methods=["POST"])
 router_v1.add_api_route("/encode-result", rfid_encode_result_alias, methods=["POST"])
 router_v1.add_api_route("/status", rfid_hardware_status, methods=["GET"])

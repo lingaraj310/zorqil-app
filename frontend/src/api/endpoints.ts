@@ -12,6 +12,8 @@ import type {
   InStoreReturn,
   InventoryMovementRow,
   LoginResponse,
+  ManualCapturedUid,
+  ManualStoreResponse,
   ObservationRow,
   OnlineOrder,
   OverviewSummary,
@@ -687,5 +689,59 @@ export const endpoints = {
       delivered_at?: string | null;
       completed_at?: string | null;
     }>(`/api/v1/encoding/station/command-status/${encodeURIComponent(commandId)}`),
+
+  // =========================================================================
+  // MANUAL UID-ONLY GARMENT ENCODING (ESP32 FACTORY UID + FORM)
+  // =========================================================================
+  encodingCaptureUid: (payload: { device_id?: string; rfid_uid: string; zone_id?: string }) =>
+    apiRequest<{ status: string } & ManualCapturedUid>("/api/rfid/encoding-uid", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  encodingManualSession: (payload: { active: boolean; device_id?: string }) =>
+    apiRequest<{
+      active: boolean;
+      device_mode: string;
+      latest_uid: ManualCapturedUid | null;
+    }>("/api/v1/encoding/manual/session", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  encodingManualLatestUid: () =>
+    apiRequest<{
+      active: boolean;
+      captured: ManualCapturedUid | null;
+      hardware: HardwareStatus;
+    }>("/api/v1/encoding/manual/latest-uid"),
+
+  encodingManualClearUid: () =>
+    apiRequest<{ status: string }>("/api/v1/encoding/manual/clear-uid", {
+      method: "POST",
+    }),
+
+  encodingManualStore: (payload: {
+    rfid_uid: string;
+    product_name: string;
+    category: string;
+    brand: string;
+    size: string;
+    color: string;
+    fabric?: string;
+    selling_price: number;
+    mrp_price?: number;
+    cost_price?: number;
+    sku?: string;
+    gtin_barcode?: string;
+    hsn_code?: string;
+    zone_id?: string;
+    status?: string;
+    device_id?: string;
+  }) =>
+    apiRequest<ManualStoreResponse>("/api/v1/encoding/manual/store", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 

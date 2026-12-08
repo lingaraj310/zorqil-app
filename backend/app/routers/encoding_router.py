@@ -18,6 +18,8 @@ from ..models.audit import InventoryMovement
 from ..models.encoding import EncodingLog, Item, PurchaseOrder, Supplier
 from ..models.product import Product
 from ..models.rfid import Device, RfidTag
+from ..models.zone import StoreZone
+from ..services.inventory_service import evaluate_stock_alerts
 from ..services.epc_service import (
     DEFAULT_COMPANY_PREFIX,
     DEFAULT_EPC_SCHEME,
@@ -1295,3 +1297,300 @@ def station_command_status(command_id: str, db: Session = Depends(get_db)):
         "delivered_at": cmd.get("delivered_at"),
         "completed_at": cmd.get("completed_at"),
     }
+
+
+# =========================================================================
+# MANUAL UID-ONLY GARMENT ENCODING (ESP32 FACTORY UID + WEBPAGE FORM)
+# =========================================================================
+
+class ManualSessionToggleIn(BaseModel):
+    active: bool = Field(default=True)
+    device_id: str = Field(default="ESP32_TEAM6_001")
+
+
+class ManualStoreGarmentIn(BaseModel):
+    rfid_uid: str = Field(..., min_length=4, max_length=64, description="Factory UID read by ESP32 (4, 7, or 10 bytes hex)")
+    product_name: str = Field(..., min_length=2, max_length=160)
+    category: str = Field(default="Shirt", min_length=2, max_length=40)
+    brand: str = Field(default="ZORQIL", min_length=1, max_length=80)
+    size: str = Field(default="M", min_length=1, max_length=16)
+    color: str = Field(default="Navy", min_length=1, max_length=40)
+    fabric: str = Field(default="100% Cotton", max_length=64)
+    selling_price: float = Field(..., gt=0)
+    mrp_price: float | None = Field(default=None, gt=0)
+    cost_price: float | None = Field(default=None, gt=0)
+    sku: str | None = Field(default=None, max_length=64)
+    gtin_barcode: str | None = Field(default=None, max_length=32)
+    hsn_code: str = Field(default="62052000", max_length=16)
+    zone_id: str | None = Field(default=None, max_length=40)
+    status: str = Field(default="ON_FLOOR")
+    device_id: str = Field(default="ESP32_TEAM6_001", max_length=64)
+
+
+def _default_zone_for_category(category: str) -> str:
+    cat = (category or "").strip().lower()
+    if any(k in cat for k in ("pant", "jean", "trouser", "chino", "jogger", "cargo")):
+        return "G2-PANTS"
+    if "dress" in cat:
+        return "F1-DRESSES"
+    if any(k in cat for k in ("formal", "blazer", "suit")):
+        return "F1-FORMALS"
+    return "G1-SHIRTS"
+
+
+def _generate_unique_sku(db: Session, category: str, brand: str, size: str) -> str:
+    cat_part = re.sub(r"[^A-Z0-9]", "", (category or "DRS").upper())[:4] or "ITEM"
+    brand_part = re.sub(r"[^A-Z0-9]", "", (brand or "ZORQIL").upper())[:4] or "ZOR"
+    size_part = re.sub(r"[^A-Z0-9]", "", (size or "M").upper())[:4] or "M"
+    for _ in range(12):
+        candidate = f"{cat_part}-{brand_part}-{size_part}-{uuid.uuid4().hex[:4].upper()}"
+        if not db.get(Product, candidate):
+            return candidate
+    return f"ZOR-{uuid.uuid4().hex[:8].upper()}"
+
+
+def _generate_unique_barcode(db: Session) -> str:
+    for _ in range(12):
+        candidate = "890" + str(int(uuid.uuid4().int % 10_000_000_000)).zfill(10)
+        if not db.scalar(select(Product).where(Product.gtin_barcode == candidate).limit(1)):
+            return candidate
+    return "890" + str(int(datetime.now(timezone.utc).timestamp() * 1000))[-10:]
+
+
+@router.post("/manual/session")
+async def toggle_manual_uid_session(payload: ManualSessionToggleIn, db: Session = Depends(get_db)):
+    """Mark Manual Adding mode active/inactive so incoming hardware UIDs populate the webpage form."""
+    from .hardware_rfid import DEVICE_RUNTIME_STATE, _get_device_status_dict
+
+    DEVICE_RUNTIME_STATE["manual_listen_active"] = payload.active
+    if payload.active:
+        DEVICE_RUNTIME_STATE["current_mode"] = "ENCODING"
+        DEVICE_RUNTIME_STATE["encoding_status"] = "WAITING_FOR_UID"
+    elif DEVICE_RUNTIME_STATE.get("current_mode") == "ENCODING":
+        DEVICE_RUNTIME_STATE["current_mode"] = "IDLE"
+        DEVICE_RUNTIME_STATE["encoding_status"] = "IDLE"
+
+    status_dict = _get_device_status_dict(db)
+    await ws_manager.broadcast("RFID_HARDWARE_STATUS", status_dict)
+    return {
+        "active": bool(DEVICE_RUNTIME_STATE["manual_listen_active"]),
+        "device_mode": DEVICE_RUNTIME_STATE["current_mode"],
+        "latest_uid": DEVICE_RUNTIME_STATE.get("manual_uid_capture"),
+    }
+
+
+@router.get("/manual/latest-uid")
+def get_latest_manual_uid(db: Session = Depends(get_db)):
+    """Polling fallback returning the latest hardware-captured UID for Manual Adding."""
+    from .hardware_rfid import DEVICE_RUNTIME_STATE, _check_uid_registration, _get_device_status_dict
+
+    captured = DEVICE_RUNTIME_STATE.get("manual_uid_capture")
+    if captured:
+        reg_info = _check_uid_registration(db, captured["compact_uid"], captured["rfid_uid"])
+        captured = {**captured, **reg_info}
+        DEVICE_RUNTIME_STATE["manual_uid_capture"] = captured
+
+    return {
+        "active": bool(DEVICE_RUNTIME_STATE.get("manual_listen_active")),
+        "captured": captured,
+        "hardware": _get_device_status_dict(db),
+    }
+
+
+@router.post("/manual/clear-uid")
+def clear_latest_manual_uid():
+    """Clear the buffered hardware UID after registration or reset."""
+    from .hardware_rfid import DEVICE_RUNTIME_STATE
+
+    DEVICE_RUNTIME_STATE["manual_uid_capture"] = None
+    return {"status": "cleared"}
+
+
+@router.post("/manual/store")
+async def manual_store_garment(payload: ManualStoreGarmentIn, db: Session = Depends(get_db)):
+    """Save dress/product details and bind them to the factory RFID tag UID (no Block 4 write)."""
+    from .hardware_rfid import (
+        DEVICE_RUNTIME_STATE,
+        _check_uid_registration,
+        _get_device_status_dict,
+        _normalize_uid,
+    )
+
+    spaced_uid, compact_uid = _normalize_uid(payload.rfid_uid)
+    if not compact_uid or not re.fullmatch(r"[0-9A-F]{8,32}", compact_uid):
+        raise HTTPException(
+            400,
+            "Invalid tag identifier code. Expected 4, 7, or 10-byte hexadecimal UID (8–32 hex characters).",
+        )
+
+    reg_info = _check_uid_registration(db, compact_uid, spaced_uid)
+    if reg_info["already_registered"]:
+        raise HTTPException(
+            409,
+            f"Tag UID '{spaced_uid}' is already registered to '{reg_info['existing_product_name']}' ({reg_info['existing_sku']}).",
+        )
+
+    now = datetime.now(timezone.utc)
+    clean_sku = (payload.sku or "").strip().upper()
+    product = db.get(Product, clean_sku) if clean_sku else None
+
+    if not product:
+        final_sku = clean_sku or _generate_unique_sku(db, payload.category, payload.brand, payload.size)
+        clean_barcode = (payload.gtin_barcode or "").strip()
+        if clean_barcode:
+            dup_bc = db.scalar(select(Product).where(Product.gtin_barcode == clean_barcode).limit(1))
+            if dup_bc:
+                raise HTTPException(
+                    409,
+                    f"Barcode '{clean_barcode}' already belongs to SKU '{dup_bc.sku}' ({dup_bc.name}). Leave barcode blank to auto-generate or select existing SKU.",
+                )
+        else:
+            clean_barcode = _generate_unique_barcode(db)
+
+        selling = Decimal(str(round(payload.selling_price, 2)))
+        mrp = Decimal(str(round(payload.mrp_price or payload.selling_price, 2)))
+        cost = Decimal(str(round(payload.cost_price or (payload.selling_price * 0.5), 2)))
+        gst = Decimal("5.00") if selling <= Decimal("1000.00") else Decimal("12.00")
+
+        req_zone = (payload.zone_id or "").strip() or _default_zone_for_category(payload.category)
+        if not db.get(StoreZone, req_zone):
+            req_zone = db.scalar(select(StoreZone.zone_id).limit(1)) or "G1-SHIRTS"
+
+        product = Product(
+            sku=final_sku,
+            gtin_barcode=clean_barcode,
+            name=payload.product_name.strip(),
+            brand=payload.brand.strip(),
+            category=payload.category.strip(),
+            size=payload.size.strip(),
+            color=payload.color.strip(),
+            fabric=(payload.fabric or "100% Cotton").strip(),
+            cost_price=cost,
+            mrp_price=mrp,
+            selling_price=selling,
+            hsn_code=(payload.hsn_code or "62052000").strip(),
+            gst_rate=gst,
+            low_stock_threshold=3,
+            default_zone_id=req_zone,
+            created_at=now,
+        )
+        db.add(product)
+        db.flush()
+
+    target_zone = (payload.zone_id or "").strip() or product.default_zone_id or "G1-SHIRTS"
+    if not db.get(StoreZone, target_zone):
+        target_zone = db.scalar(select(StoreZone.zone_id).limit(1)) or product.default_zone_id or "G1-SHIRTS"
+
+    allowed_statuses = {"ON_FLOOR", "IN_WAREHOUSE", "ENCODED"}
+    target_status = payload.status.strip().upper() if payload.status.strip().upper() in allowed_statuses else "ON_FLOOR"
+    if target_status == "IN_WAREHOUSE" and db.get(StoreZone, "G5-WAREHOUSE"):
+        target_zone = "G5-WAREHOUSE"
+
+    serial_num = get_next_item_serial(db)
+    item_id = format_item_id(serial_num)
+
+    new_item = Item(
+        item_id=item_id,
+        sku=product.sku,
+        barcode=product.gtin_barcode,
+        epc=compact_uid,
+        encoding_status="ENCODED",
+        serial_number=serial_num,
+        encoded_at=now,
+        device_id=payload.device_id,
+        last_error=None,
+        created_at=now,
+    )
+    db.add(new_item)
+    db.flush()
+
+    db.add(
+        RfidTag(
+            epc=compact_uid,
+            sku=product.sku,
+            item_id=item_id,
+            status=target_status,
+            current_zone_id=target_zone,
+            encoded_at=now,
+            last_seen_at=now,
+            is_simulated=False,
+        )
+    )
+    db.add(
+        EncodingLog(
+            item_id=item_id,
+            epc=compact_uid,
+            barcode=product.gtin_barcode,
+            reader_id=payload.device_id,
+            operation="UID_MANUAL_REGISTER",
+            result="SUCCESS",
+            timestamp=now,
+        )
+    )
+    db.add(
+        InventoryMovement(
+            epc=compact_uid,
+            sku=product.sku,
+            event_type="ENCODED",
+            from_status=None,
+            to_status=target_status,
+            from_zone_id=None,
+            to_zone_id=target_zone,
+            actor=payload.device_id,
+            notes=f"Manual Adding UID registration ({spaced_uid}) for {product.name} [{product.sku}]",
+            is_simulated=False,
+        )
+    )
+
+    evaluate_stock_alerts(db)
+    db.commit()
+
+    DEVICE_RUNTIME_STATE["manual_uid_capture"] = None
+    DEVICE_RUNTIME_STATE["last_rfid_uid"] = spaced_uid
+    DEVICE_RUNTIME_STATE["last_product_code"] = product.sku
+    DEVICE_RUNTIME_STATE["last_item_id"] = item_id
+    DEVICE_RUNTIME_STATE["encoding_status"] = "SUCCESS"
+
+    result_payload = {
+        "status": "stored",
+        "device_id": payload.device_id,
+        "item_id": item_id,
+        "rfid_uid": spaced_uid,
+        "compact_uid": compact_uid,
+        "uid_bytes": len(compact_uid) // 2,
+        "sku": product.sku,
+        "product_code": product.sku,
+        "gtin_barcode": product.gtin_barcode,
+        "barcode": product.gtin_barcode,
+        "product_name": product.name,
+        "brand": product.brand,
+        "category": product.category,
+        "size": product.size,
+        "color": product.color,
+        "fabric": product.fabric,
+        "price": float(product.selling_price),
+        "selling_price": float(product.selling_price),
+        "mrp_price": float(product.mrp_price),
+        "assigned_zone": target_zone,
+        "tag_status": target_status,
+        "encoded_at": now.isoformat(),
+        "message": f"Stored '{product.name}' ({product.sku}) with RFID UID {spaced_uid}.",
+    }
+
+    await ws_manager.broadcast("RFID_ENCODE_SUCCESS", result_payload)
+    await ws_manager.broadcast(
+        "ITEM_ENCODED",
+        {
+            "item_id": item_id,
+            "sku": product.sku,
+            "product_name": product.name,
+            "barcode": product.gtin_barcode,
+            "epc": compact_uid,
+            "status": "ENCODED",
+            "encoded_at": now.isoformat(),
+            "reader_id": payload.device_id,
+        },
+    )
+    await ws_manager.broadcast("CATALOG_UPDATED", {"sku": product.sku})
+    await ws_manager.broadcast("RFID_HARDWARE_STATUS", _get_device_status_dict(db))
+    return result_payload

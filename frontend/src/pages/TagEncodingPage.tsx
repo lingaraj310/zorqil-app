@@ -58,6 +58,7 @@ import { StatusBadge } from "../components/common/StatusBadge";
 import { useLiveStream } from "../context/LiveStreamContext";
 import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { BarcodeEncodingStationPage } from "./BarcodeEncodingStationPage";
+import { ManualAddingPanel } from "../components/encoding/ManualAddingPanel";
 import type {
   BarcodeLookupResult,
   EncodingGarmentItem,
@@ -92,8 +93,8 @@ type ScannerMode = "camera" | "photo" | "usb";
 export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = ({ onNavigate }) => {
   const { eventTick, lastEvent } = useLiveStream();
 
-  // Top-level Station Mode ("bulk" PO workflow vs "usb_station" embedded Single-Garment USB Encoding)
-  const [stationTab, setStationTab] = useState<"bulk" | "usb_station">("bulk");
+  // Top-level Station Mode ("bulk" PO workflow vs "usb_station" vs "manual" UID-only adding)
+  const [stationTab, setStationTab] = useState<"bulk" | "usb_station" | "manual">("bulk");
 
   // Workflow Step
   const [currentStep, setCurrentStep] = useState<WorkflowStep>("1_upload");
@@ -979,6 +980,48 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
             </button>
           </div>
         </div>
+
+        {/* Encoding Mode Switcher */}
+        <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStationTab("bulk")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+              stationTab === "bulk"
+                ? "bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600 shadow-xs"
+                : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Bulk PO Manifest</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStationTab("usb_station")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+              stationTab === "usb_station"
+                ? "bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600 shadow-xs"
+                : "bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <ScanBarcode className="w-3.5 h-3.5" />
+            <span>USB Barcode Station</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStationTab("manual")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+              stationTab === "manual"
+                ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                : "bg-blue-50/70 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 hover:bg-blue-100/70 dark:hover:bg-blue-950/60"
+            }`}
+          >
+            <Nfc className="w-3.5 h-3.5" />
+            <span>Manual Adding</span>
+          </button>
+        </div>
       </div>
 
       {actionError && (
@@ -1023,6 +1066,16 @@ export const TagEncodingPage: React.FC<{ onNavigate?: (page: any) => void }> = (
             </button>
           </div>
         </div>
+      )}
+
+      {/* ================= MANUAL ADDING (UID-ONLY HARDWARE REGISTRATION) ================= */}
+      {stationTab === "manual" && (
+        <ManualAddingPanel
+          onStored={() => {
+            void loadSummaryData();
+            void loadItemsList();
+          }}
+        />
       )}
 
       {/* ================= EMBEDDED USB ENCODING STATION VIEW ================= */}
