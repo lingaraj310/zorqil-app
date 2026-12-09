@@ -771,11 +771,8 @@ async def rfid_scan_hardware(payload: HardwareScanIn, db: Session = Depends(get_
             break
 
     # Prototype Presets Fallback
-    if not product:
-        if compact_uid == "53ABFBC8":
-            product = db.get(Product, "TSHIRT001")
-        elif compact_uid == "811AE20C":
-            product = db.get(Product, "SHIRT002")
+    if not product and compact_uid == "811AE20C":
+        product = db.get(Product, "SHIRT002")
 
     if product:
         DEVICE_RUNTIME_STATE["last_product_code"] = product.sku

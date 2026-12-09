@@ -261,3 +261,47 @@ def test_hardware_delete_tag_preserves_shared_sku(client: TestClient, manager_he
     assert items_after.status_code == 200
     assert items_after.json()["total"] == 1
     assert items_after.json()["items"][0]["epc"] == epcs[1]
+
+
+def test_uid_53abfbc8_is_unregistered_and_usable_as_new(client: TestClient):
+    """UID 53 AB FB C8 must not fall back to legacy TSHIRT001 and must register cleanly as a new tag."""
+    uid = "53 AB FB C8"
+    scan_res = client.post(
+        "/api/rfid/scan",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": uid, "event_type": "inventory_scan"},
+    )
+    assert scan_res.status_code == 200, scan_res.text
+    assert scan_res.json()["scan_status"] == "UNKNOWN_TAG"
+    assert scan_res.json()["sku"] == "UNKNOWN"
+
+    enc_res = client.post(
+        "/api/rfid/encoding-uid",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": uid, "zone_id": "ZONE-A"},
+    )
+    assert enc_res.status_code == 200, enc_res.text
+    assert enc_res.json()["already_registered"] is False
+
+    store_res = client.post(
+        "/api/v1/encoding/manual/store",
+        json={
+            "rfid_uid": uid,
+            "product_name": "Royal Satin Evening Gown",
+            "category": "Dress",
+            "brand": "ZORQIL",
+            "size": "M",
+            "color": "Sapphire",
+            "selling_price": 2499.0,
+        },
+    )
+    assert store_res.status_code == 200, store_res.text
+    stored_sku = store_res.json()["sku"]
+    assert stored_sku != "TSHIRT001"
+
+    matched = client.post(
+        "/api/rfid/scan",
+        json={"device_id": "ESP32_TEAM6_001", "rfid_uid": uid, "event_type": "inventory_scan"},
+    )
+    assert matched.status_code == 200
+    assert matched.json()["scan_status"] == "MATCHED"
+    assert matched.json()["sku"] == stored_sku
+    assert matched.json()["product_name"] == "Royal Satin Evening Gown"

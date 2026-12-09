@@ -106,10 +106,14 @@ def ensure_prototype_hardware_seeds(db: Session) -> None:
 
     db.flush()
 
-    # 4. Sample Prototype MIFARE Classic 1K Tags (both spaced and unspaced representations)
+    # 4. Clean up legacy hardcoded preset rows for 53 AB FB C8 if still bound to TSHIRT001
+    for legacy_epc in ("53 AB FB C8", "53ABFBC8"):
+        legacy_tag = db.get(RfidTag, legacy_epc)
+        if legacy_tag and legacy_tag.sku == "TSHIRT001":
+            db.delete(legacy_tag)
+
+    # 5. Sample Prototype MIFARE Classic 1K Tags (both spaced and unspaced representations)
     prototype_tags = [
-        ("53 AB FB C8", "TSHIRT001", "G1-SHIRTS"),
-        ("53ABFBC8", "TSHIRT001", "G1-SHIRTS"),
         ("81 1A E2 0C", "SHIRT002", "G1-SHIRTS"),
         ("811AE20C", "SHIRT002", "G1-SHIRTS"),
     ]
