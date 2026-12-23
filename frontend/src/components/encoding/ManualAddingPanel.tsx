@@ -159,8 +159,9 @@ export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }
     };
   }, [applyCapturedUid, loadContextData]);
 
-  // Poll latest UID + hardware status every 1.5s as WebSocket fallback
+  // Poll latest UID + hardware status (fast 1.2s when WS is offline, light 4s fallback when WS is live)
   useEffect(() => {
+    const intervalMs = wsConnected ? 4000 : 1200;
     const timer = window.setInterval(() => {
       endpoints
         .encodingManualLatestUid()
@@ -171,9 +172,9 @@ export const ManualAddingPanel: React.FC<ManualAddingPanelProps> = ({ onStored }
           }
         })
         .catch(() => {});
-    }, 1500);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [applyCapturedUid]);
+  }, [applyCapturedUid, wsConnected]);
 
   // Instant WebSocket capture listener (supports both dedicated encoding-uid & hardware scan)
   useEffect(() => {

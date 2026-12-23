@@ -58,7 +58,7 @@ const playRfidBeep = () => {
 };
 
 export const ScanningPage: React.FC = () => {
-  const { eventTick, lastEvent, wsConnected } = useLiveStream();
+  const { lastEvent, wsConnected } = useLiveStream();
   const { announceEvent, announceBackendError } = useVoice();
 
   // Hardware Reader Status Panel State
@@ -128,9 +128,9 @@ export const ScanningPage: React.FC = () => {
 
   useEffect(() => {
     void loadData();
-  }, [loadData, eventTick]);
+  }, [loadData]);
 
-  // Periodic hardware status refresh every 6s so heartbeat staleness updates accurately
+  // Periodic hardware status fallback refresh every 15s (live updates arrive over WebSocket)
   useEffect(() => {
     const timer = setInterval(() => {
       endpoints
@@ -140,7 +140,7 @@ export const ScanningPage: React.FC = () => {
           if (hw.current_mode === "SCANNING") setIsScanning(true);
         })
         .catch(() => {});
-    }, 6000);
+    }, 15000);
     return () => clearInterval(timer);
   }, []);
 

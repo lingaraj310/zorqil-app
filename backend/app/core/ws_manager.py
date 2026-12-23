@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timezone
 from fastapi import WebSocket
@@ -16,7 +17,16 @@ class WebSocketManager:
     def disconnect(self, websocket: WebSocket) -> None:
         self.active_connections.discard(websocket)
 
+    async def _send_with_timeout(self, conn: WebSocket, message: str) -> WebSocket | None:
+        try:
+            await asyncio.wait_for(conn.send_text(message), timeout=1.5)
+            return None
+        except Exception:
+            return conn
+
     async def broadcast(self, event_type: str, payload: dict) -> None:
+        if not self.active_connections:
+            return
         message = json.dumps(
             {
                 "type": event_type,
@@ -25,14 +35,13 @@ class WebSocketManager:
             },
             default=str,
         )
-        dead: list[WebSocket] = []
-        for conn in list(self.active_connections):
-            try:
-                await conn.send_text(message)
-            except Exception:
-                dead.append(conn)
-        for conn in dead:
-            self.disconnect(conn)
+        results = await asyncio.gather(
+            *(self._send_with_timeout(conn, message) for conn in list(self.active_connections)),
+            return_exceptions=False,
+        )
+        for dead_conn in results:
+            if dead_conn is not None:
+                self.disconnect(dead_conn)
 
 
 ws_manager = WebSocketManager()
